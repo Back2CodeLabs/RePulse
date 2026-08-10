@@ -1,0 +1,218 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Repulse.Api.Models;
+
+namespace Repulse.Api.Services;
+
+public partial class FrameworkCheckService(ILogger<FrameworkCheckService> logger)
+{
+    private static readonly HttpClient Http = new();
+    private static readonly Dictionary<string, (string Version, DateTime FetchedAt)> VersionCache = [];
+
+    public async Task<List<FrameworkCheck>> CheckFrameworksAsync(string? packageJson, IEnumerable<string> csprojContents)
+    {
+        var checks = new List<FrameworkCheck>();
+
+        if (!string.IsNullOrWhiteSpace(packageJson))
+            checks.AddRange(await CheckNpmFrameworksAsync(packageJson));
+
+        // Aggregate .NET version from all csprojs (deduplicate by version)
+        var dotnetChecks = new Dictionary<string, FrameworkCheck>();
+        foreach (var csproj in csprojContents)
+        {
+            if (string.IsNullOrWhiteSpace(csproj)) continue;
+            foreach (var check in await CheckDotnetFrameworkAsync(csproj))
+            {
+                var key = $"{check.Name}:{check.CurrentVersion}";
+                dotnetChecks.TryAdd(key, check);
+            }
+        }
+        checks.AddRange(dotnetChecks.Values);
+
+        return checks;
+    }
+
+    private async Task<List<FrameworkCheck>> CheckNpmFrameworksAsync(string packageJson)
+    {
+        var checks = new List<FrameworkCheck>();
+        try
+        {
+            using var doc = JsonDocument.Parse(packageJson);
+            var root = doc.RootElement;
+            var deps = MergeDependencies(root);
+
+            if (deps.TryGetValue("@angular/core", out var angularVersion))
+            {
+                var current = CleanVersion(angularVersion);
+                var latest = await GetNpmLatestVersion("@angular/core");
+                checks.Add(BuildCheck("Angular", "angular", current, latest));
+            }
+
+            // Detect other major frameworks
+            if (deps.TryGetValue("react", out var reactVersion))
+            {
+                var latest = await GetNpmLatestVersion("react");
+                checks.Add(BuildCheck("React", "react", CleanVersion(reactVersion), latest));
+            }
+
+            if (deps.TryGetValue("vue", out var vueVersion))
+            {
+                var latest = await GetNpmLatestVersion("vue");
+                checks.Add(BuildCheck("Vue", "vue", CleanVersion(vueVersion), latest));
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to parse package.json for framework check");
+        }
+        return checks;
+    }
+
+    private async Task<List<FrameworkCheck>> CheckDotnetFrameworkAsync(string csprojContent)
+    {
+        var checks = new List<FrameworkCheck>();
+        try
+        {
+            // Handle multi-target frameworks: <TargetFrameworks>net8.0;net7.0</TargetFrameworks>
+            var single  = SingleTfmRegex().Match(csprojContent);
+            var multi   = MultiTfmRegex().Match(csprojContent);
+
+            var tfms = new List<string>();
+            if (multi.Success)
+                tfms.AddRange(multi.Groups[1].Value.Split(';', StringSplitOptions.RemoveEmptyEntries));
+            else if (single.Success)
+                tfms.Add(single.Groups[1].Value);
+
+            var latest = await GetLatestDotnetVersion();
+
+            foreach (var tfm in tfms.Distinct())
+            {
+                var current = tfm.Replace("net", "").TrimEnd('0').TrimEnd('.');
+                if (string.IsNullOrEmpty(current)) continue;
+
+                var currentMajor = int.TryParse(current.Split('.')[0], out var cm) ? cm : 0;
+                var latestMajor  = int.TryParse(latest.Split('.')[0],  out var lm) ? lm : 0;
+
+                string status = (latestMajor - currentMajor) switch
+                {
+                    <= 0 => "up-to-date",
+                    1    => "outdated",
+                    _    => "major-outdated"
+                };
+
+                checks.Add(new FrameworkCheck
+                {
+                    Name = ".NET",
+                    Type = "dotnet",
+                    CurrentVersion = current,
+                    LatestVersion = latest,
+                    IsUpToDate = status == "up-to-date",
+                    Status = status
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Failed to parse .csproj for framework check");
+        }
+        return checks;
+    }
+
+    private static FrameworkCheck BuildCheck(string name, string type, string current, string latest)
+    {
+        if (string.IsNullOrEmpty(latest))
+            return new FrameworkCheck { Name = name, Type = type, CurrentVersion = current, LatestVersion = "?", IsUpToDate = true, Status = "unknown" };
+
+        var (curMajor, curMinor) = ParseVersion(current);
+        var (latMajor, latMinor) = ParseVersion(latest);
+
+        string status;
+        bool upToDate;
+        if (curMajor < latMajor - 1)      { status = "major-outdated"; upToDate = false; }
+        else if (curMajor < latMajor)      { status = "outdated";       upToDate = false; }
+        else if (curMinor < latMinor)      { status = "outdated";       upToDate = false; }
+        else                               { status = "up-to-date";     upToDate = true;  }
+
+        return new FrameworkCheck { Name = name, Type = type, CurrentVersion = current, LatestVersion = latest, IsUpToDate = upToDate, Status = status };
+    }
+
+    private async Task<string> GetNpmLatestVersion(string packageName)
+    {
+        var key = $"npm:{packageName}";
+        if (VersionCache.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.FetchedAt < TimeSpan.FromHours(1))
+            return cached.Version;
+
+        try
+        {
+            var encoded = Uri.EscapeDataString(packageName);
+            var json = await Http.GetStringAsync($"https://registry.npmjs.org/{encoded}/latest");
+            using var doc = JsonDocument.Parse(json);
+            var version = doc.RootElement.GetProperty("version").GetString() ?? "";
+            VersionCache[key] = (version, DateTime.UtcNow);
+            logger.LogDebug("Latest npm version for {Package}: {Version}", packageName, version);
+            return version;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not fetch latest npm version for {Package}", packageName);
+            return "";
+        }
+    }
+
+    private async Task<string> GetLatestDotnetVersion()
+    {
+        const string key = "dotnet:latest";
+        if (VersionCache.TryGetValue(key, out var cached) && DateTime.UtcNow - cached.FetchedAt < TimeSpan.FromHours(1))
+            return cached.Version;
+
+        try
+        {
+            var json = await Http.GetStringAsync("https://dotnetcli.azureedge.net/dotnet/release-metadata/releases-index.json");
+            using var doc = JsonDocument.Parse(json);
+            var latest = doc.RootElement.GetProperty("releases-index").EnumerateArray()
+                .Where(r => r.TryGetProperty("support-phase", out var sp) && sp.GetString() == "active")
+                .Select(r => r.TryGetProperty("channel-version", out var cv) ? cv.GetString() ?? "0" : "0")
+                .OrderByDescending(v => double.TryParse(v, System.Globalization.NumberStyles.Any,
+                    System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : 0)
+                .FirstOrDefault() ?? "8";
+
+            VersionCache[key] = (latest, DateTime.UtcNow);
+            logger.LogDebug("Latest .NET version: {Version}", latest);
+            return latest;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not fetch latest .NET version, defaulting to 8");
+            return "8";
+        }
+    }
+
+    private static Dictionary<string, string> MergeDependencies(JsonElement root)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var prop in new[] { "dependencies", "devDependencies", "peerDependencies" })
+        {
+            if (root.TryGetProperty(prop, out var deps))
+                foreach (var dep in deps.EnumerateObject())
+                    result.TryAdd(dep.Name, dep.Value.GetString() ?? "");
+        }
+        return result;
+    }
+
+    private static string CleanVersion(string v) => v.TrimStart('^', '~', '>', '=', ' ');
+
+    private static (int Major, int Minor) ParseVersion(string v)
+    {
+        var parts = v.TrimStart('^', '~').Split('.');
+        return (
+            int.TryParse(parts.ElementAtOrDefault(0), out var m) ? m : 0,
+            int.TryParse(parts.ElementAtOrDefault(1), out var mi) ? mi : 0
+        );
+    }
+
+    [GeneratedRegex(@"<TargetFramework>(net[\d.]+)<\/TargetFramework>", RegexOptions.IgnoreCase)]
+    private static partial Regex SingleTfmRegex();
+
+    [GeneratedRegex(@"<TargetFrameworks>([\w.;]+)<\/TargetFrameworks>", RegexOptions.IgnoreCase)]
+    private static partial Regex MultiTfmRegex();
+}

@@ -1,0 +1,26 @@
+# ---- Secrets ----
+appsettings.Development.json
+appsettings.*.Local.json
+appsettings.Local.json
+*.env
+.env
+.env.*
+
+# ---- .NET ----
+backend/bin/
+backend/obj/
+*.user
+
+# ---- Angular / Node ----
+frontend/node_modules/
+frontend/dist/
+frontend/.angular/
+npm-debug.log*
+
+# ---- IDE ----
+.vs/
+.vscode/*
+!.vscode/extensions.json
+*.suo
+*.userosscache
+*.sln.docstates

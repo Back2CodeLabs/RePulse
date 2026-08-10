@@ -1,0 +1,35 @@
+import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { Observable, BehaviorSubject, tap } from 'rxjs';
+import { ScanResponse } from '../models/repository.model';
+
+export interface AvailableRepo { id: string; name: string; project: string; }
+
+@Injectable({ providedIn: 'root' })
+export class RepositoryService {
+  private http = inject(HttpClient);
+  private apiUrl = 'http://localhost:5000/api/repositories';
+
+  private loadingSubject = new BehaviorSubject<boolean>(false);
+  loading$ = this.loadingSubject.asObservable();
+
+  getAvailable(): Observable<AvailableRepo[]> {
+    return this.http.get<AvailableRepo[]>(`${this.apiUrl}/available`);
+  }
+
+  getAll(repoIds?: string[]): Observable<ScanResponse> {
+    const params = repoIds?.length ? `?repoIds=${repoIds.join(',')}` : '';
+    this.loadingSubject.next(true);
+    return this.http.get<ScanResponse>(`${this.apiUrl}${params}`).pipe(
+      tap({ complete: () => this.loadingSubject.next(false), error: () => this.loadingSubject.next(false) })
+    );
+  }
+
+  refresh(repoIds?: string[]): Observable<ScanResponse> {
+    const params = repoIds?.length ? `?repoIds=${repoIds.join(',')}` : '';
+    this.loadingSubject.next(true);
+    return this.http.post<ScanResponse>(`${this.apiUrl}/refresh${params}`, null).pipe(
+      tap({ complete: () => this.loadingSubject.next(false), error: () => this.loadingSubject.next(false) })
+    );
+  }
+}

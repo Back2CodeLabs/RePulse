@@ -1,0 +1,107 @@
+import { Component, Input } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { VulnerabilityReport } from '../../models/repository.model';
+
+@Component({
+  selector: 'app-vuln-badge',
+  standalone: true,
+  imports: [CommonModule],
+  template: `
+    @if (report.total === 0) {
+      <span class="badge safe" title="Aucune vulnérabilité">✓ Sécurisé</span>
+    } @else {
+      <div class="vuln-wrap">
+        <span class="vulns" (click)="toggle()" title="Cliquer pour voir le détail" style="cursor:pointer">
+          @if (report.critical > 0) { <span class="badge critical">C {{ report.critical }}</span> }
+          @if (report.high > 0)     { <span class="badge high">H {{ report.high }}</span> }
+          @if (report.moderate > 0) { <span class="badge moderate">M {{ report.moderate }}</span> }
+          @if (report.low > 0)      { <span class="badge low">L {{ report.low }}</span> }
+          <span class="expand-icon">{{ open ? '▲' : '▼' }}</span>
+        </span>
+
+        @if (open) {
+          <div class="detail-panel">
+            <table>
+              <thead>
+                <tr>
+                  <th>Sévérité</th>
+                  <th>Package</th>
+                  <th>Version</th>
+                  <th>Correction</th>
+                  <th>Titre</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (pkg of report.packages; track pkg.name + pkg.title) {
+                  <tr>
+                    <td><span class="badge" [class]="pkg.severity">{{ severityLabel(pkg.severity) }}</span></td>
+                    <td class="pkg-name">{{ pkg.name }}</td>
+                    <td class="mono">{{ pkg.installedVersion }}</td>
+                    <td class="mono fix">{{ pkg.fixedIn || '—' }}</td>
+                    <td class="title-cell">
+                      @if (pkg.url) {
+                        <a [href]="pkg.url" target="_blank" rel="noopener">{{ pkg.title }}</a>
+                      } @else {
+                        {{ pkg.title }}
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      </div>
+    }
+  `,
+  styles: [`
+    .vuln-wrap { display: flex; flex-direction: column; gap: 6px; }
+    .vulns { display: flex; gap: 3px; flex-wrap: wrap; align-items: center; }
+    .expand-icon { font-size: 9px; color: #94a3b8; margin-left: 2px; }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 3px;
+      padding: 2px 7px; border-radius: 10px;
+      font-size: 11px; font-weight: 700; white-space: nowrap;
+    }
+    .safe     { background: #dcfce7; color: #15803d; }
+    .critical { background: #fce7f3; color: #be185d; }
+    .high     { background: #fee2e2; color: #b91c1c; }
+    .moderate { background: #ffedd5; color: #c2410c; }
+    .low      { background: #fef9c3; color: #a16207; }
+    .info     { background: #e0f2fe; color: #0369a1; }
+
+    .detail-panel {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 11px;
+    }
+
+    table { border-collapse: collapse; width: 100%; }
+    thead tr { background: #f1f5f9; }
+    th, td { padding: 5px 10px; text-align: left; border-bottom: 1px solid #f1f5f9; }
+    th { font-weight: 700; color: #475569; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+    td { color: #334155; }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: #f8fafc; }
+
+    .pkg-name { font-weight: 600; }
+    .mono { font-family: monospace; font-size: 11px; }
+    .fix { color: #16a34a; }
+    .title-cell { max-width: 280px; }
+    a { color: #2563eb; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+  `]
+})
+export class VulnBadgeComponent {
+  @Input({ required: true }) report!: VulnerabilityReport;
+  open = false;
+
+  toggle() { this.open = !this.open; }
+
+  severityLabel(s: string): string {
+    return ({ critical: 'C', high: 'H', moderate: 'M', low: 'L', info: 'I' } as Record<string, string>)[s] ?? s;
+  }
+}

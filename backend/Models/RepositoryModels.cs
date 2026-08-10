@@ -1,0 +1,76 @@
+namespace Repulse.Api.Models;
+
+public class RepoScanResult
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Project { get; set; } = "";
+    public string SourceLabel { get; set; } = "";
+    public string WebUrl { get; set; } = "";
+    public List<BranchScanResult> Branches { get; set; } = [];
+    public DateTime ScannedAt { get; set; } = DateTime.UtcNow;
+}
+
+public class BranchScanResult
+{
+    public string Name { get; set; } = "";
+    public bool Exists { get; set; }
+    public string? LastCommitId { get; set; }
+    public string? LastCommitMessage { get; set; }
+    public DateTime? LastCommitDate { get; set; }
+    public string? LastCommitAuthor { get; set; }
+    public List<FrameworkCheck> Frameworks { get; set; } = [];
+    public VulnerabilityReport Vulnerabilities { get; set; } = new();
+    public ScanDiagnostics Diagnostics { get; set; } = new();
+}
+
+public class ScanDiagnostics
+{
+    public int TotalFilesFound { get; set; }
+    public string? PackageJsonPath { get; set; }
+    public List<string> CsprojPaths { get; set; } = [];
+    public List<string> NpmPackages { get; set; } = [];
+    public List<string> NugetPackages { get; set; } = [];
+    public List<string> Errors { get; set; } = [];
+}
+
+public class FrameworkCheck
+{
+    public string Name { get; set; } = "";
+    public string Type { get; set; } = ""; // "angular" | "dotnet" | "node"
+    public string CurrentVersion { get; set; } = "";
+    public string LatestVersion { get; set; } = "";
+    public bool IsUpToDate { get; set; }
+    public string Status { get; set; } = "unknown"; // "up-to-date" | "outdated" | "major-outdated" | "unknown"
+}
+
+public class VulnerabilityReport
+{
+    public int Total { get; set; }
+    public int Critical { get; set; }
+    public int High { get; set; }
+    public int Moderate { get; set; }
+    public int Low { get; set; }
+    public int Info { get; set; }
+    public List<VulnerablePackage> Packages { get; set; } = [];
+}
+
+public class VulnerablePackage
+{
+    public string Name { get; set; } = "";
+    public string InstalledVersion { get; set; } = "";
+    public string Severity { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Url { get; set; } = "";
+    public string FixedIn { get; set; } = "";
+}
+
+public class AzureDevOpsSourceConfig
+{
+    public string Label { get; set; } = "";
+    public string Organization { get; set; } = "";
+    public string Project { get; set; } = "";
+    public string PersonalAccessToken { get; set; } = "";
+    public string ServerUrl { get; set; } = "";
+    public bool IgnoreSslErrors { get; set; }
+}

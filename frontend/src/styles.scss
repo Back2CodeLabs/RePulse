@@ -1,0 +1,15 @@
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  background: #f1f5f9;
+  color: #1e293b;
+  -webkit-font-smoothing: antialiased;
+  font-size: 14px;
+}
+
+/* Material resets */
+.mat-mdc-form-field { font-size: 14px; }
+.mdc-notched-outline__notch { border-right: none !important; }
+.mat-mdc-snack-bar-container { --mdc-snackbar-supporting-text-color: white; }
