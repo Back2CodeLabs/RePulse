@@ -5,6 +5,7 @@ appsettings.Local.json
 *.env
 .env
 .env.*
+!.env.example
 
 # ---- .NET ----
 backend/bin/
