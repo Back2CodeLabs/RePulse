@@ -7,6 +7,7 @@ import { combineLatest } from 'rxjs';
 import { apiError } from '../../services/auth.service';
 import { BranchPanelComponent } from '../branch-panel/branch-panel.component';
 import { NavComponent } from '../nav/nav.component';
+import { RemediationDialogComponent, vulnKey } from '../remediation/remediation-dialog.component';
 import { TrendChartComponent, VULN_SERIES, FW_SERIES } from '../trend-chart/trend-chart.component';
 import { BranchScanResult, ScanResponse, VulnerablePackage, cvssText, cvssClass } from '../../models/repository.model';
 
@@ -22,7 +23,7 @@ interface Commit { commitId: string; author: string; date: string; message: stri
 @Component({
   selector: 'app-repo-browser',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, BranchPanelComponent, NavComponent, TrendChartComponent],
+  imports: [DatePipe, DecimalPipe, BranchPanelComponent, NavComponent, TrendChartComponent, RemediationDialogComponent],
   template: `
     <div class="layout">
       <app-nav [back]="true">
@@ -42,6 +43,9 @@ interface Commit { commitId: string; author: string; date: string; message: stri
               @for (b of i.branches; track b) { <option [value]="b" [selected]="b === branch()" [title]="b">{{ b }}</option> }
             </select>
           </label>
+          @if (scanned()?.vulnerabilities?.packages?.length) {
+            <button class="us-btn" (click)="openUs()" title="Préparer une US Azure DevOps détaillée pour corriger les failles de cette branche">🛠 Créer une US</button>
+          }
           <nav class="tabs">
             <button [class.active]="tab() === 'files'" (click)="go({ tab: 'files' })">Fichiers</button>
             <button [class.active]="tab() === 'commits'" (click)="go({ tab: 'commits' })">Commits</button>
@@ -109,7 +113,8 @@ interface Commit { commitId: string; author: string; date: string; message: stri
                     </div>
                     @if (fileVulns().length) {
                       <div class="vuln-panel">
-                        <div class="vp-title">{{ fileVulns().length }} faille(s) liée(s) à ce fichier</div>
+                        <div class="vp-title">{{ fileVulns().length }} faille(s) liée(s) à ce fichier
+                          <button class="us-btn small" (click)="openUs(fileVulns())">🛠 US pour ces failles</button></div>
                         @for (v of fileVulns(); track $index) {
                           <div class="vp-row">
                             <span class="sev" [class]="v.severity">{{ sevLabel(v.severity) }}</span>
@@ -210,9 +215,16 @@ interface Commit { commitId: string; author: string; date: string; message: stri
       } @else {
         <div class="content"><p class="muted">Chargement…</p></div>
       }
+      @if (usOpen()) {
+        <app-remediation-dialog [source]="info()!.source" [project]="info()!.project" [repoId]="info()!.id" [repoName]="info()!.project + ' / ' + info()!.name"
+          [branch]="branch()" [vulns]="scanned()!.vulnerabilities.packages" [initial]="usInitial()" (closed)="usOpen.set(false)" />
+      }
     </div>
   `,
   styles: [`
+    .us-btn { background: #4f46e5; color: white; border: none; border-radius: 8px; padding: 6px 12px; font-size: 13px; font-weight: 600; cursor: pointer; margin-left: 12px; }
+    .us-btn:hover { background: #4338ca; }
+    .us-btn.small { font-size: 11px; padding: 2px 8px; margin-left: 10px; }
     .cvss { display: inline-block; min-width: 30px; text-align: center; font-weight: 800; font-size: 11px; padding: 1px 5px; border-radius: 6px; font-family: ui-monospace, Consolas, monospace; }
     .cvss-crit { background: #fce7f3; color: #9d174d; } .cvss-high { background: #fee2e2; color: #b91c1c; }
     .cvss-mod { background: #ffedd5; color: #c2410c; } .cvss-low { background: #fef9c3; color: #854d0e; } .cvss-none { background: #f1f5f9; color: #94a3b8; }
@@ -304,6 +316,9 @@ export class RepoBrowserComponent implements OnInit {
   file = signal<string | null>(null);
   tab = signal<'files' | 'commits' | 'scan' | 'trend'>('files');
   readonly vulnSeries = VULN_SERIES;
+  usOpen = signal(false);
+  usInitial = signal<string[] | null>(null);
+  openUs(only?: VulnerablePackage[]) { this.usInitial.set(only ? only.map(vulnKey) : null); this.usOpen.set(true); }
   readonly cvssText = cvssText;
   readonly cvssClass = cvssClass;
   readonly fwSeries = FW_SERIES;

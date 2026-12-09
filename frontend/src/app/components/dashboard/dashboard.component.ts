@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 
 import { RepositoryService } from '../../services/repository.service';
 import { SettingsService } from '../../services/settings.service';
-import { RepoScanResult, groupBySource } from '../../models/repository.model';
+import { RepoScanResult, groupBySource, groupByProject } from '../../models/repository.model';
 import { RepoCardComponent } from '../repo-card/repo-card.component';
 import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
 import { NavComponent } from '../nav/nav.component';
@@ -105,11 +105,14 @@ import { NavComponent } from '../nav/nav.component';
                 @if (groupHigh(g.items) > 0) { <span class="pill pill-high">{{ groupHigh(g.items) }} élevée(s)</span> }
               </button>
               @if (!collapsed().has(g.source)) {
-                <div class="grid">
-                  @for (repo of g.items; track repo.id) {
-                    <app-repo-card [repo]="repo" />
-                  }
-                </div>
+                @for (pg of byProject(g.items); track pg.project) {
+                  <div class="project-head">📁 {{ pg.project }} <span>{{ pg.items.length }}</span></div>
+                  <div class="grid">
+                    @for (repo of pg.items; track repo.id) {
+                      <app-repo-card [repo]="repo" />
+                    }
+                  </div>
+                }
               }
             </section>
           }
@@ -175,6 +178,9 @@ import { NavComponent } from '../nav/nav.component';
     }
     .chev { color: #94a3b8; transition: transform 0.15s; display: inline-block; }
     .chev.open { transform: rotate(90deg); }
+    .project-head { font-size: 13px; font-weight: 700; color: #334155; margin: 6px 0 8px 4px; }
+    .project-head span { font-weight: 400; color: #94a3b8; margin-left: 4px; }
+    .grid + .project-head { margin-top: 16px; }
     .source-name { font-size: 15px; font-weight: 800; color: #4f46e5; }
     .source-count { font-size: 12px; color: #64748b; }
     .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; }
@@ -285,6 +291,7 @@ export class DashboardComponent implements OnInit {
   }
   groupCritical(list: RepoScanResult[]) { return list.reduce((n, r) => n + r.branches.reduce((a, b) => a + (b.vulnerabilities?.critical ?? 0), 0), 0); }
   groupHigh(list: RepoScanResult[]) { return list.reduce((n, r) => n + r.branches.reduce((a, b) => a + (b.vulnerabilities?.high ?? 0), 0), 0); }
+  byProject(list: RepoScanResult[]) { return groupByProject(list); }
   exportUrl() { return this.repoService.exportUrl(this.settings.selectedIds); }
 
   outdatedCount = computed(() => this.repos().reduce((n, r) => n + r.branches.filter(b => b.frameworks.some(f => !f.isUpToDate)).length, 0));

@@ -14,6 +14,15 @@ builder.Configuration.AddInMemoryCollection(EnvAliases.FromEnvironment());
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
+// Documentation OpenAPI de l'API (Swagger UI sur /api/swagger, document sur /api/openapi/v1.json)
+builder.Services.AddOpenApi("v1", o => o.AddDocumentTransformer((doc, _, _) =>
+{
+    doc.Info = new() { Title = "RePulse API", Version = "v1",
+        Description = "Sécurité (CVE, score CVSS) et obsolescence (fins de support) des dépôts Azure DevOps. "
+                    + "Authentification : session (navigateur) ou clé d'API d'agent « Authorization: Bearer rp_… » (Admin → Clés d'API). "
+                    + "Agents : POST /api/agent/scan ; serveur MCP : POST /api/mcp." };
+    return Task.CompletedTask;
+}));
 builder.Services.AddHttpClient();
 
 builder.Services.Configure<ScanOptions>(builder.Configuration.GetSection("Scan"));
@@ -33,7 +42,9 @@ builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(appOptions.DataDir, "keys")))
     .SetApplicationName("RePulse");
 
+builder.Services.AddSingleton<ApiKeyStore>();
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, ApiKeyAuthHandler>(ApiKeyAuthHandler.SchemeName, null)
     .AddCookie(o =>
     {
         o.Cookie.Name = "rp_session";
@@ -58,7 +69,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
 builder.Services.AddAuthorization(o =>
 {
     // Tout exige une session, sauf ce qui est explicitement [AllowAnonymous] / AllowAnonymous()
-    o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+    // Session (cookie) ou clé d'API d'agent
+    o.FallbackPolicy = new AuthorizationPolicyBuilder(CookieAuthenticationDefaults.AuthenticationScheme, ApiKeyAuthHandler.SchemeName).RequireAuthenticatedUser().Build();
     o.AddPolicy("admin", p => p.RequireAuthenticatedUser().RequireAssertion(ctx =>
     {
         var email = ctx.User.FindFirstValue(ClaimTypes.Email);
@@ -108,6 +120,8 @@ builder.Services.AddSingleton<IEnumerable<AzureDevOpsService>>(sp =>
 
 builder.Services.AddSingleton<RepoSettingsService>();
 builder.Services.AddSingleton<CvssScoreCache>();
+builder.Services.AddSingleton<RemediationService>();
+builder.Services.AddSingleton<AgentService>();
 builder.Services.AddSingleton<EolService>();
 builder.Services.AddSingleton<FrameworkCheckService>();
 builder.Services.AddSingleton<VulnerabilityService>();
@@ -124,7 +138,26 @@ app.UseForwardedHeaders();
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
+// Clé d'API d'agent : lecture (GET) + routes agents / MCP uniquement — jamais d'écriture ailleurs (admin, US, actualisation…)
+app.Use(async (ctx, next) =>
+{
+    if (ctx.User.IsInRole("agent") && !HttpMethods.IsGet(ctx.Request.Method)
+        && !ctx.Request.Path.StartsWithSegments("/api/agent") && !ctx.Request.Path.StartsWithSegments("/api/mcp"))
+    {
+        ctx.Response.StatusCode = 403;
+        await ctx.Response.WriteAsJsonAsync(new { error = "Clé d'API : lecture et analyse uniquement." });
+        return;
+    }
+    await next();
+});
 app.MapControllers();
+app.MapOpenApi("/api/openapi/{documentName}.json");
+app.UseSwaggerUI(o =>
+{
+    o.RoutePrefix = "api/swagger";
+    o.SwaggerEndpoint("/api/openapi/v1.json", "RePulse API v1");
+    o.DocumentTitle = "RePulse API";
+});
 
 var startupLog = app.Services.GetRequiredService<ILogger<Program>>();
 var mailSvc = app.Services.GetRequiredService<MailService>();
@@ -161,7 +194,7 @@ app.MapGet("/metrics", (HttpContext ctx, FullScanService full, IEnumerable<Azure
     var token = appOptions.MetricsToken;
     if (!string.IsNullOrEmpty(token) && ctx.Request.Headers.Authorization.ToString() != $"Bearer {token}")
         return Results.Unauthorized();
-    return Results.Text(MetricsWriter.Render(full.LastSnapshot, sources, full.IsRunning), "text/plain; version=0.0.4; charset=utf-8");
+    return Results.Text(MetricsWriter.Render(full.ActiveSnapshot, sources, full.IsRunning), "text/plain; version=0.0.4; charset=utf-8");
 }).AllowAnonymous();
 
 app.Run();

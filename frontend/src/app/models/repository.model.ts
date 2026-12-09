@@ -99,3 +99,10 @@ export function cvssClass(score: number | null | undefined): string {
   if (score == null) return 'cvss-none';
   return score >= 9 ? 'cvss-crit' : score >= 7 ? 'cvss-high' : score >= 4 ? 'cvss-mod' : 'cvss-low';
 }
+
+/** Regroupe par projet (ordre alphabétique), pour l'affichage source → projet → dépôts. */
+export function groupByProject<T extends { project: string }>(list: T[]): { project: string; items: T[] }[] {
+  const map = new Map<string, T[]>();
+  for (const i of list) { const k = i.project || '(sans projet)'; if (!map.has(k)) map.set(k, []); map.get(k)!.push(i); }
+  return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([project, items]) => ({ project, items }));
+}

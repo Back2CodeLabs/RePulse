@@ -14,9 +14,12 @@ namespace Repulse.Api.Controllers;
 public class DashboardController(FullScanService fullScan, EolService eol) : ControllerBase
 {
     [HttpGet]
-    public async Task<IActionResult> Get()
+    public async Task<IActionResult> Get() => await BuildAsync(fullScan, eol) is { } d ? Ok(d) : NoContent();
+
+    /// <summary>Données du tableau de bord (null sans scan complet) : partagé avec l'API agents / MCP.</summary>
+    public static async Task<object?> BuildAsync(FullScanService fullScan, EolService eol)
     {
-        if (fullScan.ActiveSnapshot is not { } snap) return NoContent();
+        if (fullScan.ActiveSnapshot is not { } snap) return null;
 
         // Fins de support recalculées à l'affichage (cache 12 h) : valables aussi pour les scans
         // antérieurs à la 1.4.0, et toujours à jour même si le dernier scan date un peu.
@@ -95,7 +98,7 @@ public class DashboardController(FullScanService fullScan, EolService eol) : Con
                 .ThenBy(c => c.isUpToDate).ThenBy(c => c.CurrentEol ?? DateOnly.MaxValue).ThenBy(c => c.Name),
         };
 
-        return Ok(new
+        return new
         {
             snap.ScannedAt,
             repoCount = snap.Repos.Count,
@@ -103,6 +106,6 @@ public class DashboardController(FullScanService fullScan, EolService eol) : Con
             security,
             obsolescence,
             eolErrors = EolService.LastErrors.Select(e => new { product = e.Key, error = e.Value }),
-        });
+        };
     }
 }

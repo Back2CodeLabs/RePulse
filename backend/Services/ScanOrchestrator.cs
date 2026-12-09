@@ -83,7 +83,8 @@ public class ScanOrchestrator(
             repos = repos.Where(r => repoIdFilter.Contains(r.Id)).ToList();
         logger.LogInformation("[{Source}] Scanning {Count} repositories", devOps.Label, repos.Count);
 
-        var tasks = repos.Select(repo => ScanRepositoryAsync(devOps, repo, project));
+        // Chaque dépôt est lu dans SON projet (une source peut couvrir plusieurs projets)
+        var tasks = repos.Select(repo => ScanRepositoryAsync(devOps, repo, repo.Project?.Name is { Length: > 0 } p ? p : project));
         var results = await Task.WhenAll(tasks);
         return [.. results];
     }

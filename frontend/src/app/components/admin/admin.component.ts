@@ -98,6 +98,37 @@ interface AdminConfig {
         </section>
 
         <section class="card">
+          <h2>Clés d'API (agents)</h2>
+          <p class="muted">Une clé permet à un agent de lire les résultats et de demander l'analyse d'un dépôt (API <code>/api/agent</code>, serveur MCP <code>/api/mcp</code>) — jamais d'administration ni de création d'US.
+            Documentation : <a href="/api/swagger" target="_blank" rel="noopener">Swagger</a>.</p>
+          <div class="actions">
+            <input type="text" [(ngModel)]="keyName" placeholder="Nom (ex. agent sécurité)" />
+            <button class="primary" (click)="createKey()" [disabled]="!keyName.trim()">Créer une clé</button>
+          </div>
+          @if (newKey(); as k) {
+            <div class="msg ok newkey">
+              Clé « {{ k.name }} » créée — copiez-la maintenant, elle ne sera plus affichée :
+              <code>{{ k.key }}</code> <button (click)="copyKey(k.key)">{{ keyCopied() ? '✓ copiée' : 'Copier' }}</button>
+              <pre>curl -X POST {{ origin }}/api/agent/scan -H "Authorization: Bearer {{ k.key }}" -H "Content-Type: application/json" -d '{{ '{' }}"url":"https://…/projet/_git/depot"{{ '}' }}'</pre>
+              <pre>MCP (Claude Code) : claude mcp add --transport http repulse {{ origin }}/api/mcp --header "Authorization: Bearer {{ k.key }}"</pre>
+            </div>
+          }
+          @if (keysError()) { <div class="msg err">{{ keysError() }}</div> }
+          <table>
+            <thead><tr><th>Nom</th><th>Préfixe</th><th>Créée par</th><th>Créée le</th><th>Dernière utilisation</th><th></th></tr></thead>
+            <tbody>
+              @for (k of keys(); track k.id) {
+                <tr>
+                  <td class="strong">{{ k.name }}</td><td><code>{{ k.prefix }}…</code></td><td>{{ k.createdBy }}</td>
+                  <td>{{ k.createdAt | date:'dd/MM/yyyy' }}</td><td>{{ k.lastUsedAt ? (k.lastUsedAt | date:'dd/MM/yyyy HH:mm') : 'jamais' }}</td>
+                  <td><button class="danger" (click)="revokeKey(k)">Révoquer</button></td>
+                </tr>
+              } @empty { <tr><td colspan="6" class="muted">Aucune clé.</td></tr> }
+            </tbody>
+          </table>
+        </section>
+
+        <section class="card">
           <h2>Configuration</h2>
           @if (config(); as c) {
             <dl>
@@ -139,6 +170,8 @@ interface AdminConfig {
     .lc { margin-left: auto; font-size: 11px; color: #64748b; white-space: nowrap; }
     .lc.stale { color: #b45309; }
     .small { font-size: 11px; }
+    .newkey code { background: white; padding: 2px 6px; border-radius: 4px; font-size: 12px; user-select: all; }
+    .newkey pre { white-space: pre-wrap; word-break: break-all; font-size: 11px; background: white; padding: 6px 8px; border-radius: 6px; margin: 6px 0 0; }
     .header { background: #0f172a; height: 56px; padding: 0 24px; display: flex; align-items: center; gap: 14px; }
     .brand { font-size: 20px; font-weight: 800; text-decoration: none; }
     .logo-re { color: #818cf8; } .logo-pulse { color: white; }
@@ -186,6 +219,7 @@ export class AdminComponent implements OnInit {
   ngOnInit() {
     this.loadUsers();
     this.loadRepos();
+    this.loadKeys();
     this.http.get<AdminConfig>('/api/admin/config').subscribe({
       next: c => this.config.set(c),
       error: e => this.configError.set(apiError(e))
@@ -232,6 +266,31 @@ export class AdminComponent implements OnInit {
       next: () => { this.scanBusy.set(false); this.scanOk.set(true); this.scanMsg.set('Scan complet lancé en arrière-plan : le résultat apparaîtra dans l’historique.'); },
       error: e => { this.scanBusy.set(false); this.scanOk.set(false); this.scanMsg.set(apiError(e)); }
     });
+  }
+
+  // ----- Clés d'API
+  keys = signal<{ id: string; name: string; prefix: string; createdBy: string; createdAt: string; lastUsedAt: string | null }[]>([]);
+  keysError = signal('');
+  newKey = signal<{ name: string; key: string } | null>(null);
+  keyCopied = signal(false);
+  keyName = '';
+  readonly origin = location.origin;
+  loadKeys() { this.http.get<any[]>('/api/admin/api-keys').subscribe({ next: k => this.keys.set(k), error: e => this.keysError.set(apiError(e)) }); }
+  createKey() {
+    this.http.post<{ name: string; key: string }>('/api/admin/api-keys', { name: this.keyName.trim() }).subscribe({
+      next: k => { this.newKey.set(k); this.keyCopied.set(false); this.keyName = ''; this.loadKeys(); },
+      error: e => this.keysError.set(apiError(e)),
+    });
+  }
+  revokeKey(k: { id: string; name: string }) {
+    if (!confirm(`Révoquer la clé « ${k.name} » ? Les agents qui l'utilisent perdront l'accès.`)) return;
+    this.http.delete(`/api/admin/api-keys/${k.id}`).subscribe({ next: () => this.loadKeys(), error: e => this.keysError.set(apiError(e)) });
+  }
+  async copyKey(key: string) {
+    try { await navigator.clipboard.writeText(key); } catch {
+      const ta = document.createElement('textarea'); ta.value = key; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
+    }
+    this.keyCopied.set(true);
   }
 
   // ----- Dépôts actifs

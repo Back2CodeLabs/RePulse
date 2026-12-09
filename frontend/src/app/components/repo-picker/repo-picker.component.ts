@@ -3,7 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RepositoryService, AvailableRepo } from '../../services/repository.service';
 import { SettingsService } from '../../services/settings.service';
-import { groupBySource } from '../../models/repository.model';
+import { groupBySource, groupByProject } from '../../models/repository.model';
 
 @Component({
   selector: 'app-repo-picker',
@@ -48,7 +48,12 @@ import { groupBySource } from '../../models/repository.model';
                 <button class="btn-link" (click)="setGroup(g.items, true)">tout</button>
                 <button class="btn-link" (click)="setGroup(g.items, false)">aucun</button>
               </div>
-              @for (repo of g.items; track repo.id) {
+              @for (pg of byProject(g.items); track pg.project) {
+              <div class="project-sub">📁 {{ pg.project }}
+                <button class="btn-link" (click)="setGroup(pg.items, true)">tout</button>
+                <button class="btn-link" (click)="setGroup(pg.items, false)">aucun</button>
+              </div>
+              @for (repo of pg.items; track repo.id) {
                 <label class="repo-row" [class.checked]="selected().has(repo.id)">
                   <input type="checkbox"
                     [checked]="selected().has(repo.id)"
@@ -56,6 +61,7 @@ import { groupBySource } from '../../models/repository.model';
                   <span class="repo-name">{{ repo.name }}</span>
                   <span class="repo-project">{{ repo.project }}</span>
                 </label>
+              }
               }
             }
           </div>
@@ -144,6 +150,7 @@ import { groupBySource } from '../../models/repository.model';
       display: flex; align-items: center; gap: 10px;
       padding: 12px 12px 6px; border-bottom: 1px solid #e2e8f0; margin-bottom: 4px;
     }
+    .project-sub { display: flex; gap: 8px; align-items: center; font-size: 12px; font-weight: 700; color: #475569; padding: 8px 12px 2px; }
     .group-name { font-weight: 800; color: #4f46e5; font-size: 14px; flex: 1; }
     .group-count { font-size: 12px; color: #64748b; }
     .repo-row {
@@ -194,6 +201,7 @@ export class RepoPickerComponent implements OnInit {
   }
 
   groups() { return groupBySource(this.filtered(), r => r.sourceLabel); }
+  byProject(list: AvailableRepo[]) { return groupByProject(list); }
   countSelected(list: AvailableRepo[]) { return list.filter(r => this.selected().has(r.id)).length; }
   setGroup(list: AvailableRepo[], on: boolean) {
     const s = new Set(this.selected());

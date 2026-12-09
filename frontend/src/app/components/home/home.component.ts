@@ -74,7 +74,7 @@ interface Dashboard {
               <tbody>
                 @for (r of x.security.topRepos; track r.id) {
                   <tr>
-                    <td><a [routerLink]="['/repo', r.source, r.project, r.id]" [queryParams]="{ vuln: 1 }">{{ r.name }}</a></td>
+                    <td><a [routerLink]="['/repo', r.source, r.project, r.id]" [queryParams]="{ vuln: 1 }"><span class="proj">{{ r.project }} /</span> {{ r.name }}</a></td>
                     <td class="muted">{{ r.source }}</td>
                     <td class="n" [class.c-crit]="r.critical">{{ r.critical }}</td>
                     <td class="n" [class.c-high]="r.high">{{ r.high }}</td>
@@ -107,7 +107,7 @@ interface Dashboard {
                         <ul class="sub-list">
                           @for (r of a.repos; track r.id) {
                             <li>
-                              <a [routerLink]="['/repo', r.source, r.project, r.id]" [queryParams]="{ vuln: 1 }">{{ r.name }}</a>
+                              <a [routerLink]="['/repo', r.source, r.project, r.id]" [queryParams]="{ vuln: 1 }"><span class="proj">{{ r.project }} /</span> {{ r.name }}</a>
                               <span class="muted small">{{ r.source }} · {{ r.project }}</span>
                             </li>
                           }
@@ -159,7 +159,7 @@ interface Dashboard {
                     <td>{{ eolText(c.latestEol, c.latestEolKnown, c.latestCycle ? 'supported' : 'unknown') }}</td>
                     <td class="repos">
                       @for (r of c.repos; track r.id) {
-                        <a [routerLink]="['/repo', r.source, r.project, r.id]" [queryParams]="{ tab: 'scan' }" [title]="r.source + ' · ' + (r.branches ?? []).join(', ')">{{ r.name }}</a>
+                        <a [routerLink]="['/repo', r.source, r.project, r.id]" [queryParams]="{ tab: 'scan' }" [title]="r.source + ' · ' + r.project + ' · ' + (r.branches ?? []).join(', ')"><span class="proj">{{ r.project }} /</span> {{ r.name }}</a>
                       }
                     </td>
                   </tr>
@@ -202,6 +202,7 @@ interface Dashboard {
     .sev.critical { background: #be185d; } .sev.high { background: #dc2626; } .sev.moderate { background: #ea580c; } .sev.low { background: #ca8a04; }
     .fix { color: #15803d; font-size: 12px; }
     .eco { margin-left: 6px; font-size: 11px; }
+    .proj { color: #94a3b8; font-weight: 400; }
     td a[target=_blank] { white-space: nowrap; }
     .count { white-space: nowrap; background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
     .count.open, .count:hover { background: #4f46e5; color: white; border-color: #4f46e5; }

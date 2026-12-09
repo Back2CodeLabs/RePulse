@@ -59,10 +59,21 @@ public class AzureDevOpsService : IDisposable
         _throttle.Dispose();
     }
 
+    /// <summary>
+    /// Project de la source : un projet, une liste « A,B », ou « * » / vide = tous les projets de l'organisation (collection).
+    /// </summary>
+    private List<string>? ProjectList =>
+        string.IsNullOrWhiteSpace(_project) || _project.Trim() == "*"
+            ? null
+            : [.. _project.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+
     public async Task<List<AzureRepo>> GetRepositoriesAsync(string? projectOverride = null)
     {
-        var project = projectOverride ?? _project;
-        var url = $"{ProjectPath(project)}/_apis/git/repositories?api-version=6.0";
+        var projects = projectOverride != null ? [projectOverride] : ProjectList;
+        // Un seul projet : API du projet ; plusieurs ou tous : API de l'organisation, filtrée par nom de projet
+        var url = projects is [var single]
+            ? $"{ProjectPath(single)}/_apis/git/repositories?api-version=6.0"
+            : $"{_baseUrl}/{Uri.EscapeDataString(_org)}/_apis/git/repositories?api-version=6.0";
 
         try
         {
@@ -77,7 +88,10 @@ public class AzureDevOpsService : IDisposable
             var json = await response.Content.ReadAsStringAsync();
             var result = JsonSerializer.Deserialize<AzureRepoListResponse>(json, JsonOptions);
             LastError = null;
-            return result?.Value ?? [];
+            var repos = result?.Value ?? [];
+            if (projects is { Count: > 1 })
+                repos = [.. repos.Where(r => projects.Contains(r.Project?.Name ?? "", StringComparer.OrdinalIgnoreCase))];
+            return [.. repos.Where(r => !r.IsDisabled)];
         }
         catch (Exception ex)
         {
@@ -235,6 +249,64 @@ public class AzureDevOpsService : IDisposable
         return result?.Value ?? [];
     }
 
+    // ---------- Work items (création d'US de remédiation) ----------
+
+    /// <summary>Types de work items du projet (User Story, Product Backlog Item, Issue…). Lève une exception explicite si le PAT n'a pas le droit.</summary>
+    public async Task<List<string>> GetWorkItemTypesAsync(string project)
+    {
+        using var response = await GetAsync($"{ProjectPath(project)}/_apis/wit/workitemtypes?api-version=6.0");
+        await EnsureWitAccess(response);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return [.. doc.RootElement.GetProperty("value").EnumerateArray()
+            .Where(t => !(t.TryGetProperty("isDisabled", out var d) && d.GetBoolean()))
+            .Select(t => t.GetProperty("name").GetString() ?? "")];
+    }
+
+    /// <summary>Noms de référence des champs d'un type de work item (pour ne renseigner que ceux qui existent).</summary>
+    public async Task<HashSet<string>> GetWorkItemFieldsAsync(string project, string type)
+    {
+        using var response = await GetAsync($"{ProjectPath(project)}/_apis/wit/workitemtypes/{Uri.EscapeDataString(type)}/fields?api-version=6.0");
+        await EnsureWitAccess(response);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return [.. doc.RootElement.GetProperty("value").EnumerateArray().Select(f => f.GetProperty("referenceName").GetString() ?? "")];
+    }
+
+    /// <summary>Crée un work item (validateOnly : contrôle par Azure DevOps sans rien enregistrer).</summary>
+    public async Task<(int Id, string Url)> CreateWorkItemAsync(string project, string type, IReadOnlyDictionary<string, string> fields, string? hyperlink, bool validateOnly)
+    {
+        var ops = fields.Select(f => (object)new { op = "add", path = $"/fields/{f.Key}", value = f.Value }).ToList();
+        if (!string.IsNullOrEmpty(hyperlink))
+            ops.Add(new { op = "add", path = "/relations/-", value = new { rel = "Hyperlink", url = hyperlink, attributes = new { comment = "Dépôt analysé par RePulse" } } });
+        var url = $"{ProjectPath(project)}/_apis/wit/workitems/${Uri.EscapeDataString(type)}?api-version=6.0" + (validateOnly ? "&validateOnly=true" : "");
+        using var content = new StringContent(JsonSerializer.Serialize(ops), Encoding.UTF8);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json-patch+json");
+        await _throttle.WaitAsync();
+        try
+        {
+            using var response = await _client.PostAsync(url, content);
+            await EnsureWitAccess(response);
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            var id = doc.RootElement.TryGetProperty("id", out var i) && i.ValueKind == JsonValueKind.Number ? i.GetInt32() : 0;
+            var web = doc.RootElement.TryGetProperty("_links", out var l) && l.TryGetProperty("html", out var h) ? h.GetProperty("href").GetString() ?? "" : "";
+            return (id, web);
+        }
+        finally { _throttle.Release(); }
+    }
+
+    private static async Task EnsureWitAccess(HttpResponseMessage response)
+    {
+        // 203 = page de connexion HTML renvoyée à un PAT refusé par certains serveurs
+        if (response.IsSuccessStatusCode && (int)response.StatusCode != 203) return;
+        var body = await response.Content.ReadAsStringAsync();
+        string? message = null;
+        try { using var d = JsonDocument.Parse(body); message = d.RootElement.TryGetProperty("message", out var m) ? m.GetString() : null; } catch { }
+        throw (int)response.StatusCode switch
+        {
+            401 or 403 or 203 => new InvalidOperationException("Le PAT de cette source n'a pas le droit de créer des work items : scope « Work Items (Read & write) » requis."),
+            _ => new InvalidOperationException($"Azure DevOps a refusé la demande (HTTP {(int)response.StatusCode}) : {message ?? body[..Math.Min(body.Length, 300)]}"),
+        };
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -272,6 +344,8 @@ public class AzureRepo
     public AzureRepoProject? Project { get; set; }
     public string RemoteUrl { get; set; } = "";
     public string WebUrl { get; set; } = "";
+    /// <summary>Dépôt désactivé dans Azure DevOps : inaccessible, ignoré.</summary>
+    public bool IsDisabled { get; set; }
 }
 
 public class AzureRepoProject

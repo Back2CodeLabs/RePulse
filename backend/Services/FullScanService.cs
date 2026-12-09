@@ -270,7 +270,7 @@ public class FullScanService(
         return new HistoryEntry
         {
             BySource = [.. s.Repos.GroupBy(r => r.SourceLabel).OrderBy(g => g.Key).Select(g => Count<SourceSummary>(g.Key, [.. g]))],
-            ByRepo = [.. s.Repos.Select(r => { var c = Count<RepoSummary>(r.SourceLabel, [r]); c.RepoId = r.Id; c.Name = r.Name; return c; })],
+            ByRepo = [.. s.Repos.Select(r => { var c = Count<RepoSummary>(r.SourceLabel, [r]); c.RepoId = r.Id; c.Name = $"{r.Project} / {r.Name}"; return c; })],
             EolFrameworks = s.Repos.Sum(r => Count<SourceSummary>("", [r]).EolFrameworks),
             EndingSoonFrameworks = s.Repos.Sum(r => Count<SourceSummary>("", [r]).EndingSoonFrameworks),
             ScannedAt = s.ScannedAt,
@@ -286,7 +286,7 @@ public class FullScanService(
         };
     }
 
-    public record AlertItem(string Source, string Repo, string Branch, VulnerablePackage Vuln, string WebUrl);
+    public record AlertItem(string Source, string RepoId, string Repo, string Branch, VulnerablePackage Vuln, string WebUrl);
 
     private List<AlertItem> NewAlertableVulns(FullScanSnapshot before, FullScanSnapshot after)
     {
@@ -299,15 +299,15 @@ public class FullScanService(
             where b.Exists && branches.Contains(b.Name, StringComparer.OrdinalIgnoreCase)
             from v in b.Vulnerabilities.Packages
             where VulnerabilityService.SeverityRank(v.Severity) <= maxRank
-            select new AlertItem(r.SourceLabel, r.Name, b.Name, v, r.WebUrl);
+            select new AlertItem(r.SourceLabel, r.Id, $"{r.Project} / {r.Name}", b.Name, v, r.WebUrl);
 
-        static string Key(AlertItem i) => $"{i.Source}|{i.Repo}|{i.Branch}|{i.Vuln.Ecosystem}|{i.Vuln.Name}|{(i.Vuln.Id != "" ? i.Vuln.Id : i.Vuln.Title)}".ToLowerInvariant();
+        static string Key(AlertItem i) => $"{i.RepoId}|{i.Branch}|{i.Vuln.Ecosystem}|{i.Vuln.Name}|{(i.Vuln.Id != "" ? i.Vuln.Id : i.Vuln.Title)}".ToLowerInvariant();
 
         // Un dépôt absent du scan précédent (nouveau, ou source en erreur) ne déclenche pas d'alerte : référence.
-        var knownRepos = before.Repos.Select(r => $"{r.SourceLabel}|{r.Name}".ToLowerInvariant()).ToHashSet();
+        var knownRepos = before.Repos.Select(r => r.Id).ToHashSet();
         var previous = Items(before).Select(Key).ToHashSet();
         return Items(after)
-            .Where(i => knownRepos.Contains($"{i.Source}|{i.Repo}".ToLowerInvariant()) && !previous.Contains(Key(i)))
+            .Where(i => knownRepos.Contains(i.RepoId) && !previous.Contains(Key(i)))
             .GroupBy(Key).Select(g => g.First()).ToList();
     }
 

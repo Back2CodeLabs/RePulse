@@ -139,6 +139,21 @@ La page d'accueil résume le **dernier scan complet** (tous les dépôts, toutes
 
 Navigation : barre commune (Tableau de bord · Dépôts · Historique · Admin), bouton **← Retour** sur la page d'un dépôt ; l'écran Dépôts garde ses résultats, filtres et position au retour.
 
+## Sources multi-projets
+
+`Project` d'une source accepte un projet, une liste (`ProjetA,ProjetB`) ou `*` (tous les projets de l'organisation / collection). Chaque dépôt est lu dans son propre projet ; les écrans regroupent par source puis par projet (`Projet / dépôt`). Deux collections d'un même serveur (ex. `CollectionA` et `CollectionB`) = deux sources.
+
+## US de remédiation (Azure DevOps)
+
+Page d'un dépôt → **🛠 Créer une US** (ou « US pour ces failles » depuis un fichier) : choix des failles, aperçu détaillé (tableau par paquet avec version cible recommandée, avis avec score CVSS et liens, fichiers concernés, marche à suivre npm / NuGet / transitive / PyPI / Maven, critères d'acceptation), **Vérifier** (validation Azure DevOps sans création) puis **Créer l'US dans DevOps**. Type choisi selon le process du projet (User Story, Product Backlog Item, Issue…), priorité selon la pire faille, tags `RePulse; Sécurité`, lien vers le dépôt. Chaque champ a un bouton **Copier** (HTML collable dans Azure DevOps) si la création n'est pas possible. Les US créées sont mémorisées (`data/workitems.json`) et signalées dans la sélection. Le PAT de la source doit avoir le scope **Work Items (Read & write)**.
+
+## API, agents et MCP
+
+- **Swagger** : `/api/swagger` (document OpenAPI : `/api/openapi/v1.json`), réservé aux sessions.
+- **Clés d'API** : Admin → Clés d'API (création — clé affichée une seule fois —, révocation, dernière utilisation). En-tête `Authorization: Bearer rp_…` ou `X-Api-Key`. Une clé lit les résultats (GET) et demande des analyses ; jamais d'administration, d'actualisation globale ni de création d'US.
+- **Analyse par un agent** : `POST /api/agent/scan` `{ "url": "https://…/{projet}/_git/{dépôt}" }` (ou `repo` + `project` + `source`) → failles (score CVSS, version corrective, fichiers) et frameworks (fin de support) par branche ; `GET /api/agent/repos?query=`, `GET /api/agent/report?url=` (dernier scan complet).
+- **MCP** (Streamable HTTP) : `POST /api/mcp`, outils `list_repos`, `scan_repo`, `get_repo_vulnerabilities`, `get_dashboard`, `get_eol_status`. Claude Code : `claude mcp add --transport http repulse https://<repulse>/api/mcp --header "Authorization: Bearer rp_…"`.
+
 ## Dépôts actifs
 
 Page **Admin → Dépôts actifs** : une case par dépôt (toutes sources), avec la date du dernier commit ; bouton « Désactiver sans commit depuis 12 mois ». Un dépôt inactif n'est plus scanné et disparaît immédiatement de tous les écrans (tableau de bord, dépôts, sélection, historique — y compris les courbes des scans 1.4.0+), sans attendre un nouveau scan. Stocké dans `data/repo-settings.json`.
@@ -200,6 +215,7 @@ Ces trois points d'accès ne demandent pas de session ; tout le reste de l'API (
 - **Connexion** par e-mail + code, page Admin (utilisateurs, e-mail de test, scan complet).
 - **Scan planifié, historique, alertes e-mail** et **/metrics** Prometheus.
 - **OSV.dev** : npm (lockfile, transitives), NuGet (`Directory.Packages.props`), PyPI, Maven.
+- **1.5.0** : sources multi-projets et affichage par projet, US de remédiation Azure DevOps (aperçu, création, copie), Swagger, clés d'API agents, `POST /api/agent/scan`, serveur MCP.
 - **1.4.3** : score CVSS (et vecteur) sur chaque faille : tableau de bord, détail de branche, fichiers avec failles, export Excel.
 - **1.4.2** : liste des dépôts d'une faille dépliée vers le bas avec « Replier », dépôts actifs / inactifs (Admin), numéro de version affiché et propagé aux images.
 - **1.4.1** : dépôts concernés par chaque faille (dépliables), fins de support calculées à l'affichage (y compris anciens scans), versions antérieures au plus vieux cycle référencé = hors support, bandeau si endoflife.date injoignable.

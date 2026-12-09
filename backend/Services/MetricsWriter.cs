@@ -42,7 +42,7 @@ public static class MetricsWriter
         foreach (var r in snap.Repos)
             foreach (var b in r.Branches.Where(b => b.Exists))
             {
-                (string, string)[] l = [("source", r.SourceLabel), ("repo", r.Name), ("branch", b.Name)];
+                (string, string)[] l = [("source", r.SourceLabel), ("project", r.Project), ("repo", r.Name), ("branch", b.Name)];
                 foreach (var (sev, n) in new[] { ("critical", b.Vulnerabilities.Critical), ("high", b.Vulnerabilities.High), ("moderate", b.Vulnerabilities.Moderate), ("low", b.Vulnerabilities.Low) })
                     Line("repulse_vulnerabilities", n, [.. l, ("severity", sev)]);
                 Line("repulse_frameworks_outdated", b.Frameworks.Count(f => f.Status is "outdated" or "major-outdated"), l);

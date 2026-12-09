@@ -17,6 +17,7 @@ public class AdminController(
     FullScanService fullScan,
     IEnumerable<AzureDevOpsService> sources,
     RepoSettingsService repoSettings,
+    ApiKeyStore apiKeys,
     ScanOrchestrator orchestrator,
     VulnerabilityService vulns,
     IOptions<AuthOptions> auth,
@@ -25,6 +26,23 @@ public class AdminController(
     public record UserBody(string? Email, string? Role);
     public record TestMailBody(string? To);
     public record ReposBody(List<string>? Inactive);
+    public record ApiKeyBody(string? Name);
+
+    /// <summary>Clés d'API des agents (sans la clé elle-même).</summary>
+    [HttpGet("api-keys")]
+    public IActionResult ApiKeys() => Ok(apiKeys.List());
+
+    /// <summary>Crée une clé d'API : la clé n'est renvoyée qu'une fois.</summary>
+    [HttpPost("api-keys")]
+    public IActionResult CreateApiKey([FromBody] ApiKeyBody body)
+    {
+        if (string.IsNullOrWhiteSpace(body.Name)) return BadRequest(new { error = "Nom requis (ex. agent sécurité)." });
+        var (rec, key) = apiKeys.Create(body.Name, User.FindFirstValue(ClaimTypes.Email) ?? "?");
+        return Ok(new { rec.Id, rec.Name, rec.Prefix, rec.CreatedAt, key });
+    }
+
+    [HttpDelete("api-keys/{id}")]
+    public IActionResult RevokeApiKey(string id) => apiKeys.Revoke(id) ? Ok(new { ok = true }) : NotFound(new { error = "Clé inconnue." });
 
     /// <summary>Tous les dépôts des sources, avec leur état actif / inactif et le dernier commit connu (dernier scan complet).</summary>
     [HttpGet("repos")]
