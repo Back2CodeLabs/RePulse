@@ -1,0 +1,51 @@
+# Stack RePulse prête pour Portainer (images uniquement, pas de build:).
+# Build local : docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#
+# Variables à renseigner (fichier .env à côté, ou variables de la stack Portainer) :
+#   REPULSE_VERSION        tag des images (défaut : latest)
+#   ADO_LABEL, ADO_ORG, ADO_PROJECT, ADO_PAT, ADO_SERVER_URL (vide = dev.azure.com), ADO_IGNORE_SSL
+#   GITHUB_TOKEN           optionnel, relève le quota de l'API GitHub Advisory (60 → 5 000 req/h)
+#   SCAN_BRANCHES          défaut : develop,staging,master,main
+#   REPULSE_PORT           port publié sur l'hôte (défaut : 8080)
+
+services:
+  repulse-back:
+    image: myregistry.azurecr.io/repulse-back:${REPULSE_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      AzureDevOpsSources__0__Label: ${ADO_LABEL:-Azure DevOps}
+      AzureDevOpsSources__0__Organization: ${ADO_ORG:?ADO_ORG requis}
+      AzureDevOpsSources__0__Project: ${ADO_PROJECT:?ADO_PROJECT requis}
+      AzureDevOpsSources__0__PersonalAccessToken: ${ADO_PAT:?ADO_PAT requis}
+      AzureDevOpsSources__0__ServerUrl: ${ADO_SERVER_URL:-}
+      AzureDevOpsSources__0__IgnoreSslErrors: ${ADO_IGNORE_SSL:-false}
+      # Deuxième source : dupliquer le bloc avec l'index 1 (AzureDevOpsSources__1__...).
+      GitHub__Token: ${GITHUB_TOKEN:-}
+      Scan__Branches: ${SCAN_BRANCHES:-develop,staging,master,main}
+      Scan__CacheMinutes: ${SCAN_CACHE_MINUTES:-15}
+    # Serveur on-prem avec certificat d'une AC interne : monter le .crt et pointer SSL_CERT_DIR dessus
+    # (préférable à IgnoreSslErrors). Exemple :
+    #   volumes: [ "/chemin/ac-interne:/certs:ro" ]
+    #   environment: SSL_CERT_DIR: /certs:/etc/ssl/certs
+    networks: [repulse]
+
+  repulse-front:
+    image: myregistry.azurecr.io/repulse-front:${REPULSE_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      BACKEND_URL: http://repulse-back:8080
+    depends_on: [repulse-back]
+    ports:
+      - "${REPULSE_PORT:-8080}:8080"
+    networks: [repulse]
+    # Derrière Traefik (réseau proxy_backend) : retirer "ports", ajouter le réseau et les labels, ex.
+    # labels:
+    #   - traefik.enable=true
+    #   - traefik.http.routers.repulse.rule=Host(`repulse.example.local`)
+    #   - traefik.http.routers.repulse.entrypoints=websecure
+    #   - traefik.http.routers.repulse.tls=true
+    #   - traefik.http.services.repulse.loadbalancer.server.port=8080
+    #   - traefik.http.routers.repulse.middlewares=repulse-auth   # ⚠ l'app n'a pas d'authentification
+
+networks:
+  repulse: {}

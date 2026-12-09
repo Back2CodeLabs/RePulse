@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Repulse.Api.Models;
@@ -6,8 +7,9 @@ namespace Repulse.Api.Services;
 
 public partial class FrameworkCheckService(ILogger<FrameworkCheckService> logger)
 {
-    private static readonly HttpClient Http = new();
-    private static readonly Dictionary<string, (string Version, DateTime FetchedAt)> VersionCache = [];
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+    // Accédé en parallèle par tous les scans de branches : doit être thread-safe.
+    private static readonly ConcurrentDictionary<string, (string Version, DateTime FetchedAt)> VersionCache = new();
 
     public async Task<List<FrameworkCheck>> CheckFrameworksAsync(string? packageJson, IEnumerable<string> csprojContents)
     {
@@ -73,42 +75,23 @@ public partial class FrameworkCheckService(ILogger<FrameworkCheckService> logger
         var checks = new List<FrameworkCheck>();
         try
         {
-            // Handle multi-target frameworks: <TargetFrameworks>net8.0;net7.0</TargetFrameworks>
+            // <TargetFramework>net8.0</TargetFramework> ou <TargetFrameworks>net8.0;net48</TargetFrameworks>
             var single  = SingleTfmRegex().Match(csprojContent);
             var multi   = MultiTfmRegex().Match(csprojContent);
 
             var tfms = new List<string>();
             if (multi.Success)
-                tfms.AddRange(multi.Groups[1].Value.Split(';', StringSplitOptions.RemoveEmptyEntries));
+                tfms.AddRange(multi.Groups[1].Value.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
             else if (single.Success)
-                tfms.Add(single.Groups[1].Value);
+                tfms.Add(single.Groups[1].Value.Trim());
 
             var latest = await GetLatestDotnetVersion();
+            var latestMajor = int.TryParse(latest.Split('.')[0], out var lm) ? lm : 0;
 
-            foreach (var tfm in tfms.Distinct())
+            foreach (var tfm in tfms.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                var current = tfm.Replace("net", "").TrimEnd('0').TrimEnd('.');
-                if (string.IsNullOrEmpty(current)) continue;
-
-                var currentMajor = int.TryParse(current.Split('.')[0], out var cm) ? cm : 0;
-                var latestMajor  = int.TryParse(latest.Split('.')[0],  out var lm) ? lm : 0;
-
-                string status = (latestMajor - currentMajor) switch
-                {
-                    <= 0 => "up-to-date",
-                    1    => "outdated",
-                    _    => "major-outdated"
-                };
-
-                checks.Add(new FrameworkCheck
-                {
-                    Name = ".NET",
-                    Type = "dotnet",
-                    CurrentVersion = current,
-                    LatestVersion = latest,
-                    IsUpToDate = status == "up-to-date",
-                    Status = status
-                });
+                var check = ClassifyTfm(tfm, latest, latestMajor);
+                if (check != null) checks.Add(check);
             }
         }
         catch (Exception ex)
@@ -116,6 +99,35 @@ public partial class FrameworkCheckService(ILogger<FrameworkCheckService> logger
             logger.LogWarning(ex, "Failed to parse .csproj for framework check");
         }
         return checks;
+    }
+
+    // net10.0 → "10.0" (avant : "1", à cause d'un TrimEnd('0')), net8.0-windows → "8.0",
+    // netcoreapp3.1 → .NET Core 3.1, net48 / net472 → .NET Framework, netstandard2.0 → ignoré (bibliothèque).
+    public static FrameworkCheck? ClassifyTfm(string tfm, string latest, int latestMajor)
+    {
+        var modern = ModernTfmRegex().Match(tfm);
+        if (modern.Success)
+        {
+            var major = int.Parse(modern.Groups[2].Value);
+            var current = $"{major}.{modern.Groups[3].Value}";
+            var name = modern.Groups[1].Success ? ".NET Core" : ".NET";
+            var status = (latestMajor - major) switch
+            {
+                <= 0 => "up-to-date",
+                1    => "outdated",
+                _    => "major-outdated"
+            };
+            return new FrameworkCheck { Name = name, Type = "dotnet", CurrentVersion = current, LatestVersion = latest, IsUpToDate = status == "up-to-date", Status = status };
+        }
+
+        var legacy = LegacyFrameworkTfmRegex().Match(tfm);
+        if (legacy.Success)
+        {
+            var current = string.Join('.', legacy.Groups[1].Value.ToCharArray());
+            return new FrameworkCheck { Name = ".NET Framework", Type = "dotnet", CurrentVersion = current, LatestVersion = latest, IsUpToDate = false, Status = "major-outdated" };
+        }
+
+        return null; // netstandard*, TFM inconnu
     }
 
     private static FrameworkCheck BuildCheck(string name, string type, string current, string latest)
@@ -167,7 +179,7 @@ public partial class FrameworkCheckService(ILogger<FrameworkCheckService> logger
 
         try
         {
-            var json = await Http.GetStringAsync("https://dotnetcli.azureedge.net/dotnet/release-metadata/releases-index.json");
+            var json = await Http.GetStringAsync("https://builds.dotnet.microsoft.com/dotnet/release-metadata/releases-index.json");
             using var doc = JsonDocument.Parse(json);
             var latest = doc.RootElement.GetProperty("releases-index").EnumerateArray()
                 .Where(r => r.TryGetProperty("support-phase", out var sp) && sp.GetString() == "active")
@@ -210,9 +222,17 @@ public partial class FrameworkCheckService(ILogger<FrameworkCheckService> logger
         );
     }
 
-    [GeneratedRegex(@"<TargetFramework>(net[\d.]+)<\/TargetFramework>", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"<TargetFramework>\s*([^<]+?)\s*</TargetFramework>", RegexOptions.IgnoreCase)]
     private static partial Regex SingleTfmRegex();
 
-    [GeneratedRegex(@"<TargetFrameworks>([\w.;]+)<\/TargetFrameworks>", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"<TargetFrameworks>\s*([^<]+?)\s*</TargetFrameworks>", RegexOptions.IgnoreCase)]
     private static partial Regex MultiTfmRegex();
+
+    // net5.0+ (suffixe de plateforme éventuel : net8.0-windows) et netcoreappX.Y
+    [GeneratedRegex(@"^net(coreapp)?(\d+)\.(\d+)", RegexOptions.IgnoreCase)]
+    private static partial Regex ModernTfmRegex();
+
+    // .NET Framework : net45, net472, net48…
+    [GeneratedRegex(@"^net(\d{2,3})$", RegexOptions.IgnoreCase)]
+    private static partial Regex LegacyFrameworkTfmRegex();
 }

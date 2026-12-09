@@ -5,78 +5,83 @@ using Repulse.Api.Models;
 
 namespace Repulse.Api.Services;
 
-public class AzureDevOpsService
+public class AzureDevOpsService : IDisposable
 {
     private readonly string _org;
     private readonly string _project;
-    private readonly string _pat;
     private readonly string _baseUrl;
-    private readonly bool _ignoreSsl;
     private readonly ILogger<AzureDevOpsService> _logger;
+    private readonly HttpClient _client;
+    private readonly SemaphoreSlim _throttle;
 
     public string Label { get; }
     public string DefaultProject => _project;
 
-    // For DI — reads primary source from IConfiguration
-    public AzureDevOpsService(IConfiguration config, ILogger<AzureDevOpsService> logger)
-        : this(new AzureDevOpsSourceConfig
-        {
-            Label               = config["AzureDevOps:Organization"] ?? "Primary",
-            Organization        = config["AzureDevOps:Organization"] ?? "",
-            Project             = config["AzureDevOps:Project"] ?? "",
-            PersonalAccessToken = config["AzureDevOps:PersonalAccessToken"] ?? "",
-            ServerUrl           = config["AzureDevOps:ServerUrl"] ?? "",
-            IgnoreSslErrors     = config["AzureDevOps:IgnoreSslErrors"]
-                                      ?.Equals("true", StringComparison.OrdinalIgnoreCase) == true
-        }, logger) { }
+    /// <summary>Dernière erreur rencontrée en listant les dépôts (null si le dernier appel a réussi).</summary>
+    public string? LastError { get; private set; }
 
-    // For programmatic construction (additional sources)
-    public AzureDevOpsService(AzureDevOpsSourceConfig sourceConfig, ILogger<AzureDevOpsService> logger)
+    public AzureDevOpsService(AzureDevOpsSourceConfig sourceConfig, ILogger<AzureDevOpsService> logger, int maxConcurrentRequests = 8)
     {
         Label      = sourceConfig.Label;
         _org       = sourceConfig.Organization;
         _project   = sourceConfig.Project;
-        _pat       = sourceConfig.PersonalAccessToken;
         _baseUrl   = string.IsNullOrWhiteSpace(sourceConfig.ServerUrl)
             ? "https://dev.azure.com"
             : sourceConfig.ServerUrl.TrimEnd('/');
-        _ignoreSsl = sourceConfig.IgnoreSslErrors;
         _logger    = logger;
+        _throttle  = new SemaphoreSlim(Math.Max(1, maxConcurrentRequests));
+
+        // Un seul HttpClient par source, réutilisé (évite l'épuisement des sockets d'un client par requête).
+        var handler = new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(10) };
+        if (sourceConfig.IgnoreSslErrors)
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, _, _, _) => true;
+
+        _client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(60) };
+        var token = Convert.ToBase64String(Encoding.ASCII.GetBytes($":{sourceConfig.PersonalAccessToken}"));
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", token);
+        _client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
     }
 
     // On-premise: URL = {server}/{collection}/{project}/_apis/...
     // Cloud:      URL = https://dev.azure.com/{org}/{project}/_apis/...
-    private string ProjectPath(string project) => $"{_baseUrl}/{_org}/{project}";
+    private string ProjectPath(string project) => $"{_baseUrl}/{Uri.EscapeDataString(_org)}/{Uri.EscapeDataString(project)}";
 
-    private HttpClient CreateClient()
+    private async Task<HttpResponseMessage> GetAsync(string url)
     {
-        var handler = new HttpClientHandler();
-        if (_ignoreSsl)
-            handler.ServerCertificateCustomValidationCallback = HttpClientHandler.DangerousAcceptAnyServerCertificateValidator;
+        await _throttle.WaitAsync();
+        try { return await _client.GetAsync(url); }
+        finally { _throttle.Release(); }
+    }
 
-        var client = new HttpClient(handler);
-        var token = Convert.ToBase64String(Encoding.ASCII.GetBytes($":{_pat}"));
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Basic", token);
-        client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-        return client;
+    public void Dispose()
+    {
+        _client.Dispose();
+        _throttle.Dispose();
     }
 
     public async Task<List<AzureRepo>> GetRepositoriesAsync(string? projectOverride = null)
     {
         var project = projectOverride ?? _project;
-        using var client = CreateClient();
         var url = $"{ProjectPath(project)}/_apis/git/repositories?api-version=6.0";
 
         try
         {
-            var response = await client.GetAsync(url);
-            response.EnsureSuccessStatusCode();
+            using var response = await GetAsync(url);
+            if (!response.IsSuccessStatusCode)
+            {
+                LastError = $"HTTP {(int)response.StatusCode} {response.ReasonPhrase} en listant les dépôts"
+                          + (response.StatusCode is System.Net.HttpStatusCode.Unauthorized ? " (PAT invalide ou expiré ?)" : "");
+                _logger.LogError("Failed to fetch repositories from Azure DevOps ({Label}): {Error}", Label, LastError);
+                return [];
+            }
             var json = await response.Content.ReadAsStringAsync();
             var result = JsonSerializer.Deserialize<AzureRepoListResponse>(json, JsonOptions);
+            LastError = null;
             return result?.Value ?? [];
         }
         catch (Exception ex)
         {
+            LastError = ex.Message;
             _logger.LogError(ex, "Failed to fetch repositories from Azure DevOps ({Label})", Label);
             return [];
         }
@@ -85,14 +90,13 @@ public class AzureDevOpsService
     public async Task<string?> GetFileContentAsync(string repoId, string filePath, string branch, string? projectOverride = null)
     {
         var project = projectOverride ?? _project;
-        using var client = CreateClient();
         var encodedPath = Uri.EscapeDataString(filePath);
         // $format=octetStream returns raw file content instead of metadata JSON
-        var url = $"{ProjectPath(project)}/_apis/git/repositories/{repoId}/items?path={encodedPath}&versionDescriptor.version={branch}&versionDescriptor.versionType=branch&$format=octetStream&api-version=6.0";
+        var url = $"{ProjectPath(project)}/_apis/git/repositories/{repoId}/items?path={encodedPath}&versionDescriptor.version={Uri.EscapeDataString(branch)}&versionDescriptor.versionType=branch&$format=octetStream&api-version=6.0";
 
         try
         {
-            var response = await client.GetAsync(url);
+            using var response = await GetAsync(url);
             if (!response.IsSuccessStatusCode) return null;
             return await response.Content.ReadAsStringAsync();
         }
@@ -106,12 +110,11 @@ public class AzureDevOpsService
     public async Task<AzureBranchRef?> GetBranchAsync(string repoId, string branchName, string? projectOverride = null)
     {
         var project = projectOverride ?? _project;
-        using var client = CreateClient();
-        var url = $"{ProjectPath(project)}/_apis/git/repositories/{repoId}/refs?filter=heads/{branchName}&api-version=6.0";
+        var url = $"{ProjectPath(project)}/_apis/git/repositories/{repoId}/refs?filter={Uri.EscapeDataString("heads/" + branchName)}&api-version=6.0";
 
         try
         {
-            var response = await client.GetAsync(url);
+            using var response = await GetAsync(url);
             if (!response.IsSuccessStatusCode) return null;
             var json = await response.Content.ReadAsStringAsync();
             var result = JsonSerializer.Deserialize<AzureRefListResponse>(json, JsonOptions);
@@ -127,12 +130,11 @@ public class AzureDevOpsService
     public async Task<AzureCommit?> GetLastCommitAsync(string repoId, string branch, string? projectOverride = null)
     {
         var project = projectOverride ?? _project;
-        using var client = CreateClient();
-        var url = $"{ProjectPath(project)}/_apis/git/repositories/{repoId}/commits?searchCriteria.itemVersion.version={branch}&searchCriteria.itemVersion.versionType=branch&searchCriteria.$top=1&api-version=6.0";
+        var url = $"{ProjectPath(project)}/_apis/git/repositories/{repoId}/commits?searchCriteria.itemVersion.version={Uri.EscapeDataString(branch)}&searchCriteria.itemVersion.versionType=branch&searchCriteria.$top=1&api-version=6.0";
 
         try
         {
-            var response = await client.GetAsync(url);
+            using var response = await GetAsync(url);
             if (!response.IsSuccessStatusCode) return null;
             var json = await response.Content.ReadAsStringAsync();
             var result = JsonSerializer.Deserialize<AzureCommitListResponse>(json, JsonOptions);
@@ -149,12 +151,11 @@ public class AzureDevOpsService
     public async Task<List<string>> GetFileListAsync(string repoId, string branch, string? projectOverride = null)
     {
         var project = projectOverride ?? _project;
-        using var client = CreateClient();
-        var url = $"{ProjectPath(project)}/_apis/git/repositories/{repoId}/items?scopePath=/&recursionLevel=full&versionDescriptor.version={branch}&versionDescriptor.versionType=branch&api-version=6.0";
+        var url = $"{ProjectPath(project)}/_apis/git/repositories/{repoId}/items?scopePath=/&recursionLevel=full&versionDescriptor.version={Uri.EscapeDataString(branch)}&versionDescriptor.versionType=branch&api-version=6.0";
 
         try
         {
-            var response = await client.GetAsync(url);
+            using var response = await GetAsync(url);
             if (!response.IsSuccessStatusCode) return [];
             var json = await response.Content.ReadAsStringAsync();
             var result = JsonSerializer.Deserialize<AzureItemListResponse>(json, JsonOptions);

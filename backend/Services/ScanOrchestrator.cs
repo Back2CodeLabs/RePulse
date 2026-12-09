@@ -1,4 +1,7 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.Options;
 using Repulse.Api.Models;
+using Repulse.Api.Options;
 
 namespace Repulse.Api.Services;
 
@@ -6,13 +9,18 @@ public class ScanOrchestrator(
     IEnumerable<AzureDevOpsService> sources,
     FrameworkCheckService frameworkCheck,
     VulnerabilityService vulnService,
+    IOptions<ScanOptions> scanOptions,
     ILogger<ScanOrchestrator> logger)
 {
-    private static readonly string[] BranchNames = ["develop", "staging", "master"];
+    private readonly ScanOptions _options = scanOptions.Value;
 
-    private static readonly Dictionary<string, List<RepoScanResult>> Cache = [];
-    private static DateTime _lastScanAt = DateTime.MinValue;
-    private static readonly SemaphoreSlim ScanLock = new(1, 1);
+    // Cache par combinaison de filtres, chacune avec sa propre date de scan
+    // (avant : une date globale, qui rafraîchissait à tort les autres entrées du cache).
+    private readonly ConcurrentDictionary<string, (List<RepoScanResult> Results, DateTime ScannedAt)> _cache = new();
+    private DateTime _lastScanAt = DateTime.MinValue;
+    private readonly SemaphoreSlim _scanLock = new(1, 1);
+
+    private TimeSpan CacheTtl => TimeSpan.FromMinutes(Math.Max(0, _options.CacheMinutes));
 
     public async Task<List<RepoScanResult>> GetScanResultsAsync(
         bool forceRefresh = false,
@@ -22,14 +30,20 @@ public class ScanOrchestrator(
     {
         var cacheKey = $"{sourceFilter ?? "*"}|{projectOverride ?? "__default__"}|{(repoIdFilter != null ? string.Join(",", repoIdFilter.OrderBy(x => x)) : "")}";
 
-        if (!forceRefresh && Cache.TryGetValue(cacheKey, out var cached) && DateTime.UtcNow - _lastScanAt < TimeSpan.FromMinutes(15))
-            return cached;
+        if (!forceRefresh && _cache.TryGetValue(cacheKey, out var cached) && DateTime.UtcNow - cached.ScannedAt < CacheTtl)
+        {
+            _lastScanAt = cached.ScannedAt;
+            return cached.Results;
+        }
 
-        await ScanLock.WaitAsync();
+        await _scanLock.WaitAsync();
         try
         {
-            if (!forceRefresh && Cache.TryGetValue(cacheKey, out cached) && DateTime.UtcNow - _lastScanAt < TimeSpan.FromMinutes(15))
-                return cached;
+            if (!forceRefresh && _cache.TryGetValue(cacheKey, out cached) && DateTime.UtcNow - cached.ScannedAt < CacheTtl)
+            {
+                _lastScanAt = cached.ScannedAt;
+                return cached.Results;
+            }
 
             var activeSources = sourceFilter != null
                 ? sources.Where(s => s.Label.Equals(sourceFilter, StringComparison.OrdinalIgnoreCase)).ToList()
@@ -43,13 +57,13 @@ public class ScanOrchestrator(
             }
 
             allResults = [.. allResults.OrderBy(r => r.SourceLabel).ThenBy(r => r.Name)];
-            Cache[cacheKey] = allResults;
             _lastScanAt = DateTime.UtcNow;
+            _cache[cacheKey] = (allResults, _lastScanAt);
             return allResults;
         }
         finally
         {
-            ScanLock.Release();
+            _scanLock.Release();
         }
     }
 
@@ -80,7 +94,7 @@ public class ScanOrchestrator(
             WebUrl      = repo.WebUrl
         };
 
-        var branchTasks = BranchNames.Select(b => ScanBranchAsync(devOps, repo, b, project));
+        var branchTasks = _options.BranchList.Select(b => ScanBranchAsync(devOps, repo, b, project));
         result.Branches = [.. await Task.WhenAll(branchTasks)];
 
         return result;
@@ -143,18 +157,10 @@ public class ScanOrchestrator(
         }
 
         // Populate nuget packages for diagnostics
-        foreach (var (content, path) in csprojContents.Zip(csprojPaths))
+        foreach (var content in csprojContents)
         {
-            try
-            {
-                var matches = System.Text.RegularExpressions.Regex.Matches(
-                    content,
-                    @"<PackageReference\s+Include=""([^""]+)""\s+Version=""([^""]+)""",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                foreach (System.Text.RegularExpressions.Match m in matches)
-                    diag.NugetPackages.Add($"{m.Groups[1].Value}@{m.Groups[2].Value}");
-            }
-            catch (Exception ex) { diag.Errors.Add($"{path} parse error: {ex.Message}"); }
+            foreach (var (name, version) in CsprojParser.ParsePackages(content))
+                diag.NugetPackages.Add(string.IsNullOrEmpty(version) ? name : $"{name}@{version}");
         }
 
         List<FrameworkCheck> frameworks;
@@ -162,7 +168,11 @@ public class ScanOrchestrator(
         try { frameworks = await frameworkCheck.CheckFrameworksAsync(packageJson, csprojContents); }
         catch (Exception ex) { diag.Errors.Add($"Framework check error: {ex.Message}"); frameworks = []; }
 
-        try { vulns = await vulnService.CheckVulnerabilitiesAsync(packageJson, csprojContents); }
+        try
+        {
+            vulns = await vulnService.CheckVulnerabilitiesAsync(packageJson, csprojContents);
+            diag.Errors.AddRange(vulns.Errors);
+        }
         catch (Exception ex) { diag.Errors.Add($"Vulnerability check error: {ex.Message}"); vulns = new(); }
 
         return new BranchScanResult
@@ -189,7 +199,7 @@ public class ScanOrchestrator(
             .FirstOrDefault();
     }
 
-    private static List<string> FindCsprojPaths(List<string> files)
+    private List<string> FindCsprojPaths(List<string> files)
     {
         var csprojs = files
             .Where(f => f.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
@@ -197,15 +207,9 @@ public class ScanOrchestrator(
 
         if (csprojs.Count == 0) return [];
 
-        var filtered = csprojs.Where(p =>
-        {
-            var lower = p.ToLowerInvariant();
-            return !lower.Contains("test") &&
-                   !lower.Contains("unittest") &&
-                   !lower.Contains(".import.promoteur.") &&
-                   !lower.Contains(".import.providers.") &&
-                   !lower.Contains("oldcrm");
-        }).ToList();
+        var filtered = csprojs
+            .Where(p => !_options.CsprojExcludeList.Any(x => p.Contains(x, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
 
         return filtered.Count > 0 ? filtered : csprojs.Take(1).ToList();
     }

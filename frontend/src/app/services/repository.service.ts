@@ -8,7 +8,8 @@ export interface AvailableRepo { id: string; name: string; project: string; }
 @Injectable({ providedIn: 'root' })
 export class RepositoryService {
   private http = inject(HttpClient);
-  private apiUrl = 'http://localhost:5000/api/repositories';
+  // URL relative : servie par nginx (Docker) ou par le proxy de ng serve (proxy.conf.json) en dev.
+  private apiUrl = '/api/repositories';
 
   private loadingSubject = new BehaviorSubject<boolean>(false);
   loading$ = this.loadingSubject.asObservable();

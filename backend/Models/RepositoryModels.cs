@@ -53,6 +53,8 @@ public class VulnerabilityReport
     public int Low { get; set; }
     public int Info { get; set; }
     public List<VulnerablePackage> Packages { get; set; } = [];
+    /// <summary>Paquets qui n'ont pas pu être vérifiés (quota GitHub, réseau…) : le rapport est alors incomplet.</summary>
+    public List<string> Errors { get; set; } = [];
 }
 
 public class VulnerablePackage
