@@ -1,10 +1,11 @@
 # syntax=docker/dockerfile:1
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+ARG APP_VERSION=0.0.0
 WORKDIR /src
 COPY Repulse.Api.csproj ./
 RUN dotnet restore Repulse.Api.csproj
 COPY . .
-RUN dotnet publish Repulse.Api.csproj -c Release -o /app/publish --no-restore /p:UseAppHost=false
+RUN dotnet publish Repulse.Api.csproj -c Release -o /app/publish --no-restore /p:UseAppHost=false /p:Version=${APP_VERSION}
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app

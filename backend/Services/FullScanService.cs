@@ -60,6 +60,7 @@ public class FullScanSnapshot
 /// </summary>
 public class FullScanService(
     ScanOrchestrator orchestrator,
+    RepoSettingsService repoSettings,
     MailService mail,
     IOptions<ScheduleOptions> schedule,
     IOptions<AppOptions> app,
@@ -76,6 +77,13 @@ public class FullScanService(
 
     public bool IsRunning => _running.CurrentCount == 0;
     public FullScanSnapshot? LastSnapshot { get; private set; }
+
+    /// <summary>Dernier scan complet limité aux dépôts actifs (désactiver un dépôt le retire des écrans sans attendre un nouveau scan).</summary>
+    public FullScanSnapshot? ActiveSnapshot => LastSnapshot is not { } s ? null : new FullScanSnapshot
+    {
+        ScannedAt = s.ScannedAt,
+        Repos = [.. s.Repos.Where(r => repoSettings.IsActive(r.Id))],
+    };
 
     public override Task StartAsync(CancellationToken ct)
     {
@@ -241,7 +249,7 @@ public class FullScanService(
     }
 
     /// <summary>Dernier scan complet, résumé dépôt par dépôt (pour l'écran Historique).</summary>
-    public object? LastScanSummary() => LastSnapshot is not { } snap ? null : new
+    public object? LastScanSummary() => ActiveSnapshot is not { } snap ? null : new
     {
         snap.ScannedAt,
         sources = snap.Repos.GroupBy(r => r.SourceLabel).OrderBy(g => g.Key).Select(g => new

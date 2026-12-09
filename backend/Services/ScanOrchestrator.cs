@@ -10,6 +10,7 @@ public class ScanOrchestrator(
     FrameworkCheckService frameworkCheck,
     VulnerabilityService vulnService,
     IOptions<ScanOptions> scanOptions,
+    RepoSettingsService repoSettings,
     ILogger<ScanOrchestrator> logger)
 {
     private readonly ScanOptions _options = scanOptions.Value;
@@ -69,11 +70,15 @@ public class ScanOrchestrator(
 
     public DateTime LastScanAt => _lastScanAt;
 
+    /// <summary>Vide le cache des scans (liste des dépôts actifs modifiée).</summary>
+    public void ClearCache() => _cache.Clear();
+
     public IEnumerable<string> SourceLabels => sources.Select(s => s.Label);
 
     private async Task<List<RepoScanResult>> ScanSourceAsync(AzureDevOpsService devOps, string? project, HashSet<string>? repoIdFilter)
     {
         var repos = await devOps.GetRepositoriesAsync(project);
+        repos = repos.Where(r => repoSettings.IsActive(r.Id)).ToList(); // dépôts déclarés inactifs : jamais scannés
         if (repoIdFilter?.Count > 0)
             repos = repos.Where(r => repoIdFilter.Contains(r.Id)).ToList();
         logger.LogInformation("[{Source}] Scanning {Count} repositories", devOps.Label, repos.Count);

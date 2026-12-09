@@ -16,7 +16,7 @@ public class DashboardController(FullScanService fullScan, EolService eol) : Con
     [HttpGet]
     public async Task<IActionResult> Get()
     {
-        if (fullScan.LastSnapshot is not { } snap) return NoContent();
+        if (fullScan.ActiveSnapshot is not { } snap) return NoContent();
 
         // Fins de support recalculées à l'affichage (cache 12 h) : valables aussi pour les scans
         // antérieurs à la 1.4.0, et toujours à jour même si le dernier scan date un peu.

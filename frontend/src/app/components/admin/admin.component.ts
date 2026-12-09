@@ -1,4 +1,8 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { groupBySource } from '../../models/repository.model';
+import { RepositoryService } from '../../services/repository.service';
+
+interface AdminRepo { id: string; name: string; project: string; source: string; active: boolean; lastCommit: string | null; }
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
@@ -62,6 +66,38 @@ interface AdminConfig {
         </section>
 
         <section class="card">
+          <h2>Dépôts actifs</h2>
+          <p class="muted">Les dépôts décochés sont retirés de tous les écrans (tableau de bord, dépôts, historique, sélection) et ne sont plus scannés.
+            Dernier commit d'après le dernier scan complet.</p>
+          @if (reposError()) { <div class="msg err">{{ reposError() }}</div> }
+          @if (repos().length) {
+            <div class="actions">
+              <input type="text" [(ngModel)]="repoSearch" placeholder="Filtrer…" />
+              <button (click)="setAll(true)">Tout activer</button>
+              <button (click)="deactivateStale(12)" title="Décoche les dépôts dont le dernier commit (toutes branches scannées) date de plus de 12 mois, ou inconnu">Désactiver sans commit depuis 12 mois</button>
+              <span class="muted">{{ activeCount() }} actif(s) / {{ repos().length }}</span>
+              <button class="primary" (click)="saveRepos()" [disabled]="!dirty() || reposBusy()">{{ reposBusy() ? 'Enregistrement…' : 'Enregistrer' }}</button>
+            </div>
+            @if (reposMsg()) { <div class="msg ok">{{ reposMsg() }}</div> }
+            <div class="repo-groups">
+              @for (g of repoGroups(); track g.source) {
+                <div class="repo-group">
+                  <div class="rg-head"><b>{{ g.source }}</b> <span class="muted">{{ countActive(g.items) }} / {{ g.items.length }}</span></div>
+                  @for (r of g.items; track r.id) {
+                    <label class="repo-row" [class.off]="!r.active">
+                      <input type="checkbox" [checked]="r.active" (change)="toggleRepo(r)" />
+                      <span class="rn">{{ r.name }}</span>
+                      <span class="muted small">{{ r.project }}</span>
+                      <span class="lc" [class.stale]="isStale(r, 12)">{{ r.lastCommit ? (r.lastCommit | date:'dd/MM/yyyy') : 'commit inconnu' }}</span>
+                    </label>
+                  }
+                </div>
+              }
+            </div>
+          } @else if (!reposError()) { <p class="muted">Chargement…</p> }
+        </section>
+
+        <section class="card">
           <h2>Configuration</h2>
           @if (config(); as c) {
             <dl>
@@ -91,6 +127,18 @@ interface AdminConfig {
   `,
   styles: [`
     .layout { min-height: 100vh; background: #f1f5f9; }
+    .repo-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; margin-top: 8px; }
+    .repo-group { border: 1px solid #e2e8f0; border-radius: 8px; padding: 6px 8px; max-height: 420px; overflow: auto; }
+    .rg-head { position: sticky; top: 0; background: white; padding: 4px 4px 6px; border-bottom: 1px solid #f1f5f9; color: #4f46e5; }
+    .repo-row { display: flex; align-items: center; gap: 8px; padding: 4px; font-size: 13px; cursor: pointer; border-radius: 6px; }
+    .repo-row:hover { background: #f8fafc; }
+    .repo-row.off .rn { color: #94a3b8; text-decoration: line-through; }
+    .repo-row input[type=checkbox] { flex: 0 0 auto; width: 16px; height: 16px; min-width: 0; padding: 0; margin: 0; accent-color: #6366f1; }
+    .rn { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .repo-row .small { flex-shrink: 0; }
+    .lc { margin-left: auto; font-size: 11px; color: #64748b; white-space: nowrap; }
+    .lc.stale { color: #b45309; }
+    .small { font-size: 11px; }
     .header { background: #0f172a; height: 56px; padding: 0 24px; display: flex; align-items: center; gap: 14px; }
     .brand { font-size: 20px; font-weight: 800; text-decoration: none; }
     .logo-re { color: #818cf8; } .logo-pulse { color: white; }
@@ -123,6 +171,7 @@ interface AdminConfig {
 export class AdminComponent implements OnInit {
   private http = inject(HttpClient);
   private auth = inject(AuthService);
+  private repoService = inject(RepositoryService);
 
   users = signal<AdminUser[]>([]);
   usersError = signal('');
@@ -136,6 +185,7 @@ export class AdminComponent implements OnInit {
 
   ngOnInit() {
     this.loadUsers();
+    this.loadRepos();
     this.http.get<AdminConfig>('/api/admin/config').subscribe({
       next: c => this.config.set(c),
       error: e => this.configError.set(apiError(e))
@@ -181,6 +231,45 @@ export class AdminComponent implements OnInit {
     this.http.post('/api/admin/scan', null).subscribe({
       next: () => { this.scanBusy.set(false); this.scanOk.set(true); this.scanMsg.set('Scan complet lancé en arrière-plan : le résultat apparaîtra dans l’historique.'); },
       error: e => { this.scanBusy.set(false); this.scanOk.set(false); this.scanMsg.set(apiError(e)); }
+    });
+  }
+
+  // ----- Dépôts actifs
+  repos = signal<AdminRepo[]>([]);
+  reposError = signal('');
+  reposMsg = signal('');
+  reposBusy = signal(false);
+  dirty = signal(false);
+  repoSearch = '';
+  activeCount = computed(() => this.repos().filter(r => r.active).length);
+  repoGroups() {
+    const q = this.repoSearch.toLowerCase().trim();
+    return groupBySource(this.repos().filter(r => !q || r.name.toLowerCase().includes(q) || r.project.toLowerCase().includes(q)), r => r.source);
+  }
+  countActive(l: AdminRepo[]) { return l.filter(r => r.active).length; }
+  loadRepos() {
+    this.http.get<AdminRepo[]>('/api/admin/repos').subscribe({
+      next: r => { this.repos.set(r); this.dirty.set(false); },
+      error: e => this.reposError.set(apiError(e)),
+    });
+  }
+  private patch(f: (r: AdminRepo) => boolean | null) {
+    this.repos.set(this.repos().map(r => { const v = f(r); return v === null ? r : { ...r, active: v }; }));
+    this.dirty.set(true); this.reposMsg.set('');
+  }
+  toggleRepo(r: AdminRepo) { this.patch(x => x.id === r.id ? !x.active : null); }
+  setAll(on: boolean) { this.patch(() => on); }
+  isStale(r: AdminRepo, months: number) {
+    if (!r.lastCommit) return true;
+    const limit = new Date(); limit.setMonth(limit.getMonth() - months);
+    return new Date(r.lastCommit) < limit;
+  }
+  deactivateStale(months: number) { this.patch(r => this.isStale(r, months) ? false : null); }
+  saveRepos() {
+    this.reposBusy.set(true);
+    this.http.put<{ inactive: number }>('/api/admin/repos', { inactive: this.repos().filter(r => !r.active).map(r => r.id) }).subscribe({
+      next: r => { this.reposBusy.set(false); this.dirty.set(false); this.reposMsg.set(`Enregistré : ${r.inactive} dépôt(s) inactif(s).`); this.repoService.cache.set(null); },
+      error: e => { this.reposBusy.set(false); this.reposError.set(apiError(e)); },
     });
   }
 

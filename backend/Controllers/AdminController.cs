@@ -15,12 +15,43 @@ public class AdminController(
     UserStore users,
     MailService mail,
     FullScanService fullScan,
+    IEnumerable<AzureDevOpsService> sources,
+    RepoSettingsService repoSettings,
+    ScanOrchestrator orchestrator,
     VulnerabilityService vulns,
     IOptions<AuthOptions> auth,
     IOptions<ScheduleOptions> schedule) : ControllerBase
 {
     public record UserBody(string? Email, string? Role);
     public record TestMailBody(string? To);
+    public record ReposBody(List<string>? Inactive);
+
+    /// <summary>Tous les dépôts des sources, avec leur état actif / inactif et le dernier commit connu (dernier scan complet).</summary>
+    [HttpGet("repos")]
+    public async Task<IActionResult> Repos()
+    {
+        var lastCommit = (fullScan.LastSnapshot?.Repos ?? [])
+            .ToDictionary(r => r.Id, r => r.Branches.Where(b => b.Exists && b.LastCommitDate != null).Select(b => b.LastCommitDate).Max());
+        var inactive = repoSettings.Inactive;
+        var lists = await Task.WhenAll(sources.Select(async s => (s, repos: await s.GetRepositoriesAsync())));
+        var live = lists.SelectMany(x => x.repos.Select(r => (r.Id, r.Name, Project: r.Project?.Name ?? "", Source: x.s.Label)));
+        // + dépôts connus du dernier scan complet : la liste reste utilisable si une source ne répond pas
+        var known = (fullScan.LastSnapshot?.Repos ?? []).Select(r => (r.Id, r.Name, r.Project, Source: r.SourceLabel));
+        return Ok(live.Concat(known).DistinctBy(r => r.Id).Select(r => new
+        {
+            id = r.Id, name = r.Name, project = r.Project, source = r.Source,
+            active = !inactive.Contains(r.Id),
+            lastCommit = lastCommit.GetValueOrDefault(r.Id),
+        }).OrderBy(r => r.source).ThenBy(r => r.name, StringComparer.OrdinalIgnoreCase));
+    }
+
+    [HttpPut("repos")]
+    public IActionResult SaveRepos([FromBody] ReposBody body)
+    {
+        repoSettings.SetInactive(body.Inactive ?? []);
+        orchestrator.ClearCache();
+        return Ok(new { inactive = repoSettings.Inactive.Count });
+    }
 
     [HttpGet("users")]
     public IActionResult ListUsers() => Ok(users.List());

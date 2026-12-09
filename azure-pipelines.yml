@@ -35,26 +35,50 @@ steps:
       echo "##vso[build.updatebuildnumber]$v-$(Build.BuildId)"
     displayName: 'Lecture de VERSION'
 
+  # build puis push séparés : buildAndPush ignore les arguments (--build-arg APP_VERSION)
   - task: Docker@2
-    displayName: 'Build & push repulse-back'
+    displayName: 'Build repulse-back'
     inputs:
-      command: buildAndPush
+      command: build
       containerRegistry: $(dockerRegistryServiceConnection)
       repository: repulse-back
       Dockerfile: backend/Dockerfile
       buildContext: backend
+      arguments: --build-arg APP_VERSION=$(repulseVersion)
       tags: |
         $(repulseVersion)
         latest
 
   - task: Docker@2
-    displayName: 'Build & push repulse-front'
+    displayName: 'Push repulse-back'
     inputs:
-      command: buildAndPush
+      command: push
+      containerRegistry: $(dockerRegistryServiceConnection)
+      repository: repulse-back
+      tags: |
+        $(repulseVersion)
+        latest
+
+  # build puis push séparés : buildAndPush ignore les arguments (--build-arg APP_VERSION)
+  - task: Docker@2
+    displayName: 'Build repulse-front'
+    inputs:
+      command: build
       containerRegistry: $(dockerRegistryServiceConnection)
       repository: repulse-front
       Dockerfile: frontend/Dockerfile
       buildContext: frontend
+      arguments: --build-arg APP_VERSION=$(repulseVersion)
+      tags: |
+        $(repulseVersion)
+        latest
+
+  - task: Docker@2
+    displayName: 'Push repulse-front'
+    inputs:
+      command: push
+      containerRegistry: $(dockerRegistryServiceConnection)
+      repository: repulse-front
       tags: |
         $(repulseVersion)
         latest

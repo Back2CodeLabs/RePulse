@@ -4,6 +4,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Version : fichier VERSION à la racine du dépôt (build local), ou /p:Version=… (image Docker : build-arg APP_VERSION) -->
+    <Version Condition="'$(Version)' == '' And Exists('$(MSBuildProjectDirectory)/../VERSION')">$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../VERSION').Trim())</Version>
   </PropertyGroup>
 
   <ItemGroup>

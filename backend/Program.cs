@@ -106,6 +106,7 @@ builder.Services.AddSingleton<IEnumerable<AzureDevOpsService>>(sp =>
     return usable.Select(src => new AzureDevOpsService(src, logger, scan.MaxConcurrentRequestsPerSource)).ToList();
 });
 
+builder.Services.AddSingleton<RepoSettingsService>();
 builder.Services.AddSingleton<EolService>();
 builder.Services.AddSingleton<FrameworkCheckService>();
 builder.Services.AddSingleton<VulnerabilityService>();
@@ -134,7 +135,11 @@ if (mailSvc.IsMicrosoftBasic)
     startupLog.LogWarning("Microsoft 365 en authentification simple (SMTP AUTH Basic) : Microsoft la désactive par défaut fin décembre 2026. Prévoir OAuth (SMTP_OAUTH_*)");
 
 // Liveness : le process répond.
-app.MapGet("/health", () => Results.Ok(new { status = "healthy", time = DateTime.UtcNow })).AllowAnonymous();
+var appVersion = typeof(Program).Assembly
+    .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+    .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion.Split('+')[0] ?? "?";
+app.MapGet("/health", () => Results.Ok(new { status = "healthy", version = appVersion, time = DateTime.UtcNow })).AllowAnonymous();
+app.MapGet("/api/version", () => Results.Ok(new { version = appVersion })).AllowAnonymous();
 
 // Readiness / supervision : chaque source Azure DevOps répond-elle avec son PAT ? (503 si l'une échoue)
 app.MapGet("/health/sources", async (IEnumerable<AzureDevOpsService> sources) =>

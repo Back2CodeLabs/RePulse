@@ -101,10 +101,16 @@ interface Dashboard {
                   @if (openAdv().has(a.id + a.title)) {
                     <tr class="sub">
                       <td colspan="5">
-                        <span class="muted small">{{ a.title }} — dépôts concernés :</span>
-                        @for (r of a.repos; track r.id) {
-                          <a [routerLink]="['/repo', r.source, r.project, r.id]" [queryParams]="{ vuln: 1 }" [title]="r.source + ' / ' + r.project">{{ r.name }}</a>
-                        }
+                        <div class="sub-title">{{ a.title }} — {{ a.repos.length }} dépôt(s) concerné(s) :</div>
+                        <ul class="sub-list">
+                          @for (r of a.repos; track r.id) {
+                            <li>
+                              <a [routerLink]="['/repo', r.source, r.project, r.id]" [queryParams]="{ vuln: 1 }">{{ r.name }}</a>
+                              <span class="muted small">{{ r.source }} · {{ r.project }}</span>
+                            </li>
+                          }
+                        </ul>
+                        <button class="fold" (click)="toggleAdv(a.id + a.title)">▴ Replier</button>
                       </td>
                     </tr>
                   }
@@ -192,8 +198,16 @@ interface Dashboard {
     .eco { margin-left: 6px; font-size: 11px; }
     .count { background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
     .count.open, .count:hover { background: #4f46e5; color: white; border-color: #4f46e5; }
-    tr.sub td { background: #f8fafc; display: table-cell; }
-    tr.sub a { margin-left: 10px; font-weight: 600; }
+    tr.sub td { background: #f8fafc; white-space: normal; }
+    .sub-title { font-size: 12px; color: #475569; margin-bottom: 6px; }
+    .sub-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 12px; }
+    .sub-list li { display: flex; flex-direction: column; min-width: 0; }
+    .sub-list a { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .fold { margin-top: 8px; background: white; border: 1px solid #c7d2fe; color: #4338ca; border-radius: 8px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+    .fold:hover { background: #eef2ff; }
+    table { table-layout: auto; }
+    .panel table { max-width: 100%; }
+    .panel { overflow-x: auto; }
     .warn { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-top: 10px; }
     .ver { font-weight: 700; padding: 1px 7px; border-radius: 6px; background: #f1f5f9; }
     .ver.eol { background: #fee2e2; color: #7f1d1d; } .ver.ending-soon { background: #fef3c7; color: #92400e; } .ver.supported { background: #dcfce7; color: #166534; }

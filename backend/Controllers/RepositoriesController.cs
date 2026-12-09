@@ -8,7 +8,7 @@ namespace Repulse.Api.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-public class RepositoriesController(ScanOrchestrator orchestrator, IEnumerable<AzureDevOpsService> sources) : ControllerBase
+public class RepositoriesController(ScanOrchestrator orchestrator, IEnumerable<AzureDevOpsService> sources, RepoSettingsService repoSettings) : ControllerBase
 {
     /// <summary>
     /// JSON du tableau de bord : sans l'inventaire exhaustif des paquets (ScanDiagnostics.Packages),
@@ -48,7 +48,7 @@ public class RepositoriesController(ScanOrchestrator orchestrator, IEnumerable<A
         var tasks = activeSources.Select(async s =>
         {
             var repos = await s.GetRepositoriesAsync(project);
-            return repos.Select(r => new { r.Id, r.Name, project = r.Project?.Name ?? "", sourceLabel = s.Label });
+            return repos.Where(r => repoSettings.IsActive(r.Id)).Select(r => new { r.Id, r.Name, project = r.Project?.Name ?? "", sourceLabel = s.Label });
         });
 
         var all = await Task.WhenAll(tasks);

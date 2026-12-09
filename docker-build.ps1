@@ -39,7 +39,8 @@ foreach ($component in $components) {
   $tagVersion = "${image}:$version"
 
   Write-Host "Build $tagVersion (+ $tagLatest)..."
-  docker build -t $tagLatest -t $tagVersion $context
+  # APP_VERSION : affiché dans le site (front) et renvoyé par /api/version (back)
+  docker build --build-arg APP_VERSION=$version -t $tagLatest -t $tagVersion $context
   if ($LASTEXITCODE -ne 0) { throw "docker build ($component) a échoué." }
 
   if ($Push) {

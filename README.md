@@ -139,6 +139,14 @@ La page d'accueil résume le **dernier scan complet** (tous les dépôts, toutes
 
 Navigation : barre commune (Tableau de bord · Dépôts · Historique · Admin), bouton **← Retour** sur la page d'un dépôt ; l'écran Dépôts garde ses résultats, filtres et position au retour.
 
+## Dépôts actifs
+
+Page **Admin → Dépôts actifs** : une case par dépôt (toutes sources), avec la date du dernier commit ; bouton « Désactiver sans commit depuis 12 mois ». Un dépôt inactif n'est plus scanné et disparaît immédiatement de tous les écrans (tableau de bord, dépôts, sélection, historique — y compris les courbes des scans 1.4.0+), sans attendre un nouveau scan. Stocké dans `data/repo-settings.json`.
+
+## Version
+
+Fichier `VERSION` à la racine = seule référence : lu par le backend en build local (`.csproj`), passé aux images Docker par `docker-build.ps1` et le pipeline (`--build-arg APP_VERSION`), recopié dans `frontend/package.json` au build de l'image. Affiché dans la barre de menu (et la version de l'API si elle diffère), renvoyé par `GET /api/version` et `/health`. À chaque montée de version : modifier `VERSION` (et `frontend/package.json` pour `npm start` en local).
+
 ## Historique et évolution
 
 Chaque scan complet est **archivé** (`data/scans/*.json.gz`, conservé `SNAPSHOT_DAYS` jours, 90 par défaut) et exportable en Excel depuis la page Historique. L'historique (`HISTORY_DAYS`, 365 j) garde les compteurs globaux, par source et **par dépôt** : courbes globales / par source (Historique) et par dépôt (onglet **Évolution** de la page du dépôt).
@@ -192,6 +200,7 @@ Ces trois points d'accès ne demandent pas de session ; tout le reste de l'API (
 - **Connexion** par e-mail + code, page Admin (utilisateurs, e-mail de test, scan complet).
 - **Scan planifié, historique, alertes e-mail** et **/metrics** Prometheus.
 - **OSV.dev** : npm (lockfile, transitives), NuGet (`Directory.Packages.props`), PyPI, Maven.
+- **1.4.2** : liste des dépôts d'une faille dépliée vers le bas avec « Replier », dépôts actifs / inactifs (Admin), numéro de version affiché et propagé aux images.
 - **1.4.1** : dépôts concernés par chaque faille (dépliables), fins de support calculées à l'affichage (y compris anciens scans), versions antérieures au plus vieux cycle référencé = hors support, bandeau si endoflife.date injoignable.
 - **1.4.0** : tableau de bord sécurité / obsolescence avec dates de fin de support, navigation commune et retour, scans archivés exportables, évolution par dépôt.
 - **1.3.0** : arborescence dépliable, filtre des fichiers liés à une faille, lignes surlignées, colonne Fichiers dans l'export.
