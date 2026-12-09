@@ -60,6 +60,8 @@ export interface VulnerablePackage {
   fixedIn: string;
   id?: string;
   files?: string[];
+  score?: number | null;
+  cvssVector?: string;
   ecosystem?: 'npm' | 'NuGet' | 'PyPI' | 'Maven' | string;
   direct?: boolean;
   aliases?: string[];
@@ -89,4 +91,11 @@ export function groupBySource<T>(list: T[], key: (t: T) => string): SourceGroup<
 /** Lien interne vers la consultation d'un dépôt. */
 export function repoLink(r: { sourceLabel: string; project: string; id: string }): string[] {
   return ['/repo', r.sourceLabel, r.project, r.id];
+}
+
+/** Score CVSS formaté (« 9.8 », « — » si inconnu) et classe de couleur selon les seuils CVSS. */
+export function cvssText(score: number | null | undefined): string { return score == null ? '—' : score.toFixed(1); }
+export function cvssClass(score: number | null | undefined): string {
+  if (score == null) return 'cvss-none';
+  return score >= 9 ? 'cvss-crit' : score >= 7 ? 'cvss-high' : score >= 4 ? 'cvss-mod' : 'cvss-low';
 }

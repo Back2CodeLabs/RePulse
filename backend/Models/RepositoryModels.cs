@@ -103,6 +103,10 @@ public class VulnerablePackage
     public string FixedIn { get; set; } = "";
     /// <summary>Fichiers du dépôt qui déclarent ce paquet (package-lock.json, .csproj, Directory.Packages.props…).</summary>
     public List<string> Files { get; set; } = [];
+    /// <summary>Score CVSS de base (0-10), null si inconnu.</summary>
+    public double? Score { get; set; }
+    /// <summary>Vecteur CVSS publié avec l'avis (CVSS:3.x/… ou CVSS:4.0/…).</summary>
+    public string CvssVector { get; set; } = "";
 
     /// <summary>Copie propre à une branche (les avis en cache sont partagés entre dépôts).</summary>
     public VulnerablePackage Copy() => (VulnerablePackage)MemberwiseClone();

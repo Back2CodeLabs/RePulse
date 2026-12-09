@@ -179,7 +179,7 @@ Par défaut (`VULN_PROVIDER=osv`), via [OSV.dev](https://osv.dev) (agrège GitHu
 | PyPI | `requirements.txt` (versions épinglées `==`) |
 | Maven | `pom.xml` (versions explicites, `${propriétés}` du pom résolues) |
 
-Les doublons entre bases (GHSA / PYSEC / CVE) sont fusionnés ; la sévérité vient de l'avis GitHub ou, à défaut, du score CVSS v3. `VULN_PROVIDER=legacy` revient à l'ancien mode (API npm + GitHub Advisory, npm et NuGet uniquement).
+Chaque faille porte son **score CVSS** (0-10) et son vecteur : calculé depuis le vecteur CVSS v3.x de l'avis ; pour les avis publiés uniquement en CVSS v4, score repris de GitHub Advisory (cache disque `data/cvss-scores.json`, 60 avis/h sans jeton, `GITHUB_TOKEN` recommandé ; un score manquant est complété au scan suivant). Les doublons entre bases (GHSA / PYSEC / CVE) sont fusionnés ; la sévérité vient de l'avis GitHub ou, à défaut, du score CVSS v3. `VULN_PROVIDER=legacy` revient à l'ancien mode (API npm + GitHub Advisory, npm et NuGet uniquement).
 
 ## Supervision
 
@@ -200,6 +200,7 @@ Ces trois points d'accès ne demandent pas de session ; tout le reste de l'API (
 - **Connexion** par e-mail + code, page Admin (utilisateurs, e-mail de test, scan complet).
 - **Scan planifié, historique, alertes e-mail** et **/metrics** Prometheus.
 - **OSV.dev** : npm (lockfile, transitives), NuGet (`Directory.Packages.props`), PyPI, Maven.
+- **1.4.3** : score CVSS (et vecteur) sur chaque faille : tableau de bord, détail de branche, fichiers avec failles, export Excel.
 - **1.4.2** : liste des dépôts d'une faille dépliée vers le bas avec « Replier », dépôts actifs / inactifs (Admin), numéro de version affiché et propagé aux images.
 - **1.4.1** : dépôts concernés par chaque faille (dépliables), fins de support calculées à l'affichage (y compris anciens scans), versions antérieures au plus vieux cycle référencé = hors support, bandeau si endoflife.date injoignable.
 - **1.4.0** : tableau de bord sécurité / obsolescence avec dates de fin de support, navigation commune et retour, scans archivés exportables, évolution par dépôt.

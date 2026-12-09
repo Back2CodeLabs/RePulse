@@ -1,6 +1,6 @@
 import { Component, Input } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { VulnerabilityReport, VulnerablePackage } from '../../models/repository.model';
+import { VulnerabilityReport, VulnerablePackage, cvssText, cvssClass } from '../../models/repository.model';
 
 @Component({
   selector: 'app-vuln-badge',
@@ -25,6 +25,7 @@ import { VulnerabilityReport, VulnerablePackage } from '../../models/repository.
               <thead>
                 <tr>
                   <th>Sévérité</th>
+                  <th title="Score CVSS de base (0-10)">Score</th>
                   <th>Package</th>
                   <th>Version</th>
                   <th>Correction</th>
@@ -35,6 +36,7 @@ import { VulnerabilityReport, VulnerablePackage } from '../../models/repository.
                 @for (pkg of report.packages; track $index) {
                   <tr>
                     <td><span class="badge" [class]="pkg.severity">{{ severityLabel(pkg.severity) }}</span></td>
+                    <td><span class="cvss" [class]="cvssClass(pkg.score)" [title]="pkg.cvssVector || 'Score CVSS inconnu'">{{ cvssText(pkg.score) }}</span></td>
                     <td class="pkg-name">
                       {{ pkg.name }}
                       @if (pkg.ecosystem) { <span class="tag eco">{{ pkg.ecosystem }}</span> }
@@ -60,6 +62,10 @@ import { VulnerabilityReport, VulnerablePackage } from '../../models/repository.
     }
   `,
   styles: [`
+    .cvss { display: inline-block; min-width: 30px; text-align: center; font-weight: 800; font-size: 11px; padding: 1px 5px; border-radius: 6px; font-family: ui-monospace, Consolas, monospace; }
+    .cvss-crit { background: #fce7f3; color: #9d174d; } .cvss-high { background: #fee2e2; color: #b91c1c; }
+    .cvss-mod { background: #ffedd5; color: #c2410c; } .cvss-low { background: #fef9c3; color: #854d0e; } .cvss-none { background: #f1f5f9; color: #94a3b8; }
+
     .vuln-wrap { display: flex; flex-direction: column; gap: 6px; }
     .vulns { display: flex; gap: 3px; flex-wrap: wrap; align-items: center; }
     .expand-icon { font-size: 9px; color: #94a3b8; margin-left: 2px; }
@@ -105,6 +111,8 @@ import { VulnerabilityReport, VulnerablePackage } from '../../models/repository.
   `]
 })
 export class VulnBadgeComponent {
+  readonly cvssText = cvssText;
+  readonly cvssClass = cvssClass;
   @Input({ required: true }) report!: VulnerabilityReport;
   open = false;
 

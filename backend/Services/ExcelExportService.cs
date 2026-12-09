@@ -33,11 +33,11 @@ public static class ExcelExportService
 
         // --- Vulnérabilités : une ligne par avis et par branche
         Sheet(wb, "Vulnérabilités",
-            [.. Key, "Écosystème", "Paquet", "Version installée", "Dépendance", "Sévérité", "Avis", "CVE", "Titre", "Corrigé en", "Fichiers", "Lien"],
+            [.. Key, "Écosystème", "Paquet", "Version installée", "Dépendance", "Sévérité", "Score CVSS", "Vecteur CVSS", "Avis", "CVE", "Titre", "Corrigé en", "Fichiers", "Lien"],
             from x in rows
-            from v in x.b.Vulnerabilities.Packages.OrderBy(v => VulnerabilityService.SeverityRank(v.Severity)).ThenBy(v => v.Name)
+            from v in x.b.Vulnerabilities.Packages.OrderBy(v => VulnerabilityService.SeverityRank(v.Severity)).ThenByDescending(v => v.Score ?? -1).ThenBy(v => v.Name)
             select Row(x.r, x.b, v.Ecosystem, v.Name, v.InstalledVersion, v.Direct ? "directe" : "transitive",
-                       SeverityFr(v.Severity), v.Id, string.Join(", ", v.Aliases), v.Title, v.FixedIn, string.Join(", ", v.Files), Link(v.Url)));
+                       SeverityFr(v.Severity), v.Score, v.CvssVector, v.Id, string.Join(", ", v.Aliases), v.Title, v.FixedIn, string.Join(", ", v.Files), Link(v.Url)));
 
         // --- Frameworks
         Sheet(wb, "Frameworks",
@@ -119,6 +119,7 @@ public static class ExcelExportService
                     case DateTime d: cell.Value = d; cell.Style.DateFormat.Format = "dd/mm/yyyy hh:mm"; break;
                     case Uri u: cell.Value = u.ToString(); cell.SetHyperlink(new XLHyperlink(u)); break;
                     case int n: cell.Value = n; break;
+                    case double dbl: cell.Value = dbl; cell.Style.NumberFormat.Format = "0.0"; break;
                     case string s: cell.Value = Truncate(s); break;
                     default: cell.Value = values[c]!.ToString(); break;
                 }

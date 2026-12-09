@@ -58,12 +58,12 @@ public class DashboardController(FullScanService fullScan, EolService eol) : Con
                 .GroupBy(x => x.V.Id != "" ? x.V.Id : x.V.Title)
                 .Select(g => new
                 {
-                    id = g.First().V.Id, g.First().V.Title, g.First().V.Severity, package = g.First().V.Name, ecosystem = g.First().V.Ecosystem,
+                    id = g.First().V.Id, g.First().V.Title, g.First().V.Severity, score = g.Max(x => x.V.Score), vector = g.First().V.CvssVector, package = g.First().V.Name, ecosystem = g.First().V.Ecosystem,
                     cve = g.First().V.Aliases, fixedIn = g.First().V.FixedIn, url = g.First().V.Url,
                     repos = g.Select(x => x.Repo).DistinctBy(r => r.Id)
                              .Select(r => new { r.Id, r.Name, r.Project, source = r.SourceLabel }).OrderBy(r => r.Name),
                 })
-                .OrderBy(a => VulnerabilityService.SeverityRank(a.Severity)).ThenByDescending(a => a.repos.Count())
+                .OrderBy(a => VulnerabilityService.SeverityRank(a.Severity)).ThenByDescending(a => a.score ?? -1).ThenByDescending(a => a.repos.Count())
                 .Take(15),
         };
 

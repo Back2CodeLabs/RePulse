@@ -8,7 +8,7 @@ import { apiError } from '../../services/auth.service';
 import { BranchPanelComponent } from '../branch-panel/branch-panel.component';
 import { NavComponent } from '../nav/nav.component';
 import { TrendChartComponent, VULN_SERIES, FW_SERIES } from '../trend-chart/trend-chart.component';
-import { BranchScanResult, ScanResponse, VulnerablePackage } from '../../models/repository.model';
+import { BranchScanResult, ScanResponse, VulnerablePackage, cvssText, cvssClass } from '../../models/repository.model';
 
 interface RepoInfo { id: string; name: string; project: string; source: string; webUrl: string; size: number; defaultBranch: string; branches: string[]; }
 interface TreeItem { path: string; name: string; isFolder: boolean; }
@@ -113,6 +113,7 @@ interface Commit { commitId: string; author: string; date: string; message: stri
                         @for (v of fileVulns(); track $index) {
                           <div class="vp-row">
                             <span class="sev" [class]="v.severity">{{ sevLabel(v.severity) }}</span>
+                            <span class="cvss" [class]="cvssClass(v.score)" [title]="v.cvssVector || 'Score CVSS inconnu'">{{ cvssText(v.score) }}</span>
                             <b>{{ v.name }}&#64;{{ v.installedVersion }}</b>
                             @if (v.direct === false) { <span class="muted">transitive</span> }
                             <a [href]="v.url" target="_blank" rel="noopener">{{ v.id || 'avis' }}</a>
@@ -212,6 +213,10 @@ interface Commit { commitId: string; author: string; date: string; message: stri
     </div>
   `,
   styles: [`
+    .cvss { display: inline-block; min-width: 30px; text-align: center; font-weight: 800; font-size: 11px; padding: 1px 5px; border-radius: 6px; font-family: ui-monospace, Consolas, monospace; }
+    .cvss-crit { background: #fce7f3; color: #9d174d; } .cvss-high { background: #fee2e2; color: #b91c1c; }
+    .cvss-mod { background: #ffedd5; color: #c2410c; } .cvss-low { background: #fef9c3; color: #854d0e; } .cvss-none { background: #f1f5f9; color: #94a3b8; }
+
     .layout { min-height: 100vh; background: #f1f5f9; display: flex; flex-direction: column; overflow-x: hidden; }
     .header { background: #0f172a; height: 56px; padding: 0 24px; display: flex; align-items: center; gap: 14px; }
     .brand { font-size: 20px; font-weight: 800; text-decoration: none; }
@@ -299,6 +304,8 @@ export class RepoBrowserComponent implements OnInit {
   file = signal<string | null>(null);
   tab = signal<'files' | 'commits' | 'scan' | 'trend'>('files');
   readonly vulnSeries = VULN_SERIES;
+  readonly cvssText = cvssText;
+  readonly cvssClass = cvssClass;
   readonly fwSeries = FW_SERIES;
   series = signal<any[]>([]);
   seriesDesc = computed(() => [...this.series()].reverse());
@@ -353,7 +360,7 @@ export class RepoBrowserComponent implements OnInit {
     }).sort((a, b) => rank(a.worst) - rank(b.worst) || b.vulns.length - a.vulns.length || a.path.localeCompare(b.path));
   });
   vulnByFile = computed(() => new Map(this.vulnFiles().map(f => [f.path, f])));
-  fileVulns = computed(() => (this.vulnByFile().get(this.file() ?? '')?.vulns ?? []).slice().sort((a, b) => rank(a.severity) - rank(b.severity)));
+  fileVulns = computed(() => (this.vulnByFile().get(this.file() ?? '')?.vulns ?? []).slice().sort((a, b) => rank(a.severity) - rank(b.severity) || (b.score ?? -1) - (a.score ?? -1)));
 
   /** Lignes du fichier affiché qui mentionnent un paquet vulnérable (surlignées). */
   hitLines = computed(() => {

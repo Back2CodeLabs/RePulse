@@ -5,6 +5,7 @@ import { RouterLink } from '@angular/router';
 import { NavComponent } from '../nav/nav.component';
 import { TrendChartComponent, VULN_SERIES, FW_SERIES } from '../trend-chart/trend-chart.component';
 import { AuthService, apiError } from '../../services/auth.service';
+import { cvssText, cvssClass } from '../../models/repository.model';
 
 interface RepoRef { id: string; name: string; project: string; source: string; branches?: string[]; }
 interface Component_ {
@@ -19,7 +20,7 @@ interface Dashboard {
     critical: number; high: number; moderate: number; low: number; reposAffected: number; reposCritical: number;
     transitive: number; fixable: number;
     topRepos: (RepoRef & { critical: number; high: number; moderate: number; low: number })[];
-    topAdvisories: { id: string; title: string; severity: string; package: string; ecosystem: string; cve: string[]; fixedIn: string; url: string; repos: RepoRef[] }[];
+    topAdvisories: { id: string; title: string; severity: string; score: number | null; vector: string; package: string; ecosystem: string; cve: string[]; fixedIn: string; url: string; repos: RepoRef[] }[];
   };
   obsolescence: { eol: number; endingSoon: number; outdated: number; upToDate: number; components: Component_[] };
   eolErrors: { product: string; error: string }[];
@@ -85,11 +86,12 @@ interface Dashboard {
 
             <h3>Failles les plus graves et les plus répandues</h3>
             <table>
-              <thead><tr><th>Sévérité</th><th>Paquet</th><th>Avis</th><th>Corrigé en</th><th class="n">Dépôts</th></tr></thead>
+              <thead><tr><th>Sévérité</th><th title="Score CVSS de base (0-10)">Score</th><th>Paquet</th><th>Avis</th><th>Corrigé en</th><th class="n">Dépôts</th></tr></thead>
               <tbody>
                 @for (a of x.security.topAdvisories; track a.id + a.title) {
                   <tr [title]="a.title">
                     <td><span class="sev" [class]="a.severity">{{ sev(a.severity) }}</span></td>
+                    <td><span class="cvss" [class]="cvssClass(a.score)" [title]="a.vector || 'Score CVSS inconnu'">{{ cvssText(a.score) }}</span></td>
                     <td><b>{{ a.package }}</b><span class="muted eco">{{ a.ecosystem }}</span></td>
                     <td><a [href]="a.url" target="_blank" rel="noopener">{{ a.cve[0] || a.id }}</a></td>
                     <td class="fix">{{ a.fixedIn || '—' }}</td>
@@ -100,7 +102,7 @@ interface Dashboard {
                   </tr>
                   @if (openAdv().has(a.id + a.title)) {
                     <tr class="sub">
-                      <td colspan="5">
+                      <td colspan="6">
                         <div class="sub-title">{{ a.title }} — {{ a.repos.length }} dépôt(s) concerné(s) :</div>
                         <ul class="sub-list">
                           @for (r of a.repos; track r.id) {
@@ -170,6 +172,10 @@ interface Dashboard {
     </main>
   `,
   styles: [`
+    .cvss { display: inline-block; min-width: 30px; text-align: center; font-weight: 800; font-size: 11px; padding: 1px 5px; border-radius: 6px; font-family: ui-monospace, Consolas, monospace; }
+    .cvss-crit { background: #fce7f3; color: #9d174d; } .cvss-high { background: #fee2e2; color: #b91c1c; }
+    .cvss-mod { background: #ffedd5; color: #c2410c; } .cvss-low { background: #fef9c3; color: #854d0e; } .cvss-none { background: #f1f5f9; color: #94a3b8; }
+
     :host { display: block; min-height: 100vh; background: #f1f5f9; }
     .page { padding: 16px 24px 32px; display: flex; flex-direction: column; gap: 14px; }
     .subhead { font-size: 13px; color: #475569; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -196,7 +202,8 @@ interface Dashboard {
     .sev.critical { background: #be185d; } .sev.high { background: #dc2626; } .sev.moderate { background: #ea580c; } .sev.low { background: #ca8a04; }
     .fix { color: #15803d; font-size: 12px; }
     .eco { margin-left: 6px; font-size: 11px; }
-    .count { background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    td a[target=_blank] { white-space: nowrap; }
+    .count { white-space: nowrap; background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
     .count.open, .count:hover { background: #4f46e5; color: white; border-color: #4f46e5; }
     tr.sub td { background: #f8fafc; white-space: normal; }
     .sub-title { font-size: 12px; color: #475569; margin-bottom: 6px; }
@@ -227,6 +234,8 @@ export class HomeComponent implements OnInit {
   auth = inject(AuthService);
 
   readonly vulnSeries = VULN_SERIES;
+  readonly cvssText = cvssText;
+  readonly cvssClass = cvssClass;
   readonly fwSeries = FW_SERIES;
   d = signal<Dashboard | null>(null);
   history = signal<any[]>([]);

@@ -107,6 +107,7 @@ builder.Services.AddSingleton<IEnumerable<AzureDevOpsService>>(sp =>
 });
 
 builder.Services.AddSingleton<RepoSettingsService>();
+builder.Services.AddSingleton<CvssScoreCache>();
 builder.Services.AddSingleton<EolService>();
 builder.Services.AddSingleton<FrameworkCheckService>();
 builder.Services.AddSingleton<VulnerabilityService>();
