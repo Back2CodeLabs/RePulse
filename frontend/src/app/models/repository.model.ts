@@ -58,6 +58,8 @@ export interface VulnerablePackage {
   title: string;
   url: string;
   fixedIn: string;
+  id?: string;
+  files?: string[];
   ecosystem?: 'npm' | 'NuGet' | 'PyPI' | 'Maven' | string;
   direct?: boolean;
   aliases?: string[];

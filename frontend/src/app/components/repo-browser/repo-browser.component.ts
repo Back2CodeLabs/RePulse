@@ -1,12 +1,12 @@
-import { Component, OnInit, computed, inject, signal, DestroyRef } from '@angular/core';
+import { Component, OnInit, computed, inject, signal, DestroyRef, ElementRef, viewChild } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, ParamMap, Router, RouterLink } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { combineLatest } from 'rxjs';
 import { apiError } from '../../services/auth.service';
 import { BranchPanelComponent } from '../branch-panel/branch-panel.component';
-import { BranchScanResult, ScanResponse } from '../../models/repository.model';
+import { BranchScanResult, ScanResponse, VulnerablePackage } from '../../models/repository.model';
 
 interface RepoInfo { id: string; name: string; project: string; source: string; webUrl: string; size: number; defaultBranch: string; branches: string[]; }
 interface TreeItem { path: string; name: string; isFolder: boolean; }
@@ -41,7 +41,7 @@ interface Commit { commitId: string; author: string; date: string; message: stri
           <span class="tag">{{ i.project }}</span>
           <label class="branch">
             Branche
-            <select [value]="branch()" (change)="go({ branch: $any($event.target).value, path: '/', file: null })">
+            <select [value]="branch()" (change)="go({ branch: $any($event.target).value, file: null })">
               @for (b of i.branches; track b) { <option [value]="b" [selected]="b === branch()" [title]="b">{{ b }}</option> }
             </select>
           </label>
@@ -56,27 +56,47 @@ interface Commit { commitId: string; author: string; date: string; message: stri
           @switch (tab()) {
             @case ('files') {
               <div class="crumbs">
-                <a (click)="go({ path: '/', file: null })">{{ i.name }}</a>
-                @for (c of crumbs(); track c.path) {
-                  <span>/</span><a (click)="go({ path: c.path, file: null })">{{ c.name }}</a>
+                <a (click)="go({ file: null })">{{ i.name }}</a>
+                @if (file()) {
+                  @for (c of fileCrumbs(); track $index) { <span>/</span><span>{{ c }}</span> }
                 }
-                @if (file()) { <span>/</span><b>{{ fileName() }}</b> }
+                <span class="spacer"></span>
+                <label class="vuln-toggle" [class.on]="vulnOnly()" [class.disabled]="!scanned()"
+                       [title]="scanned() ? 'Ne montrer que les fichiers qui déclarent un paquet vulnérable' : 'Pas de résultat de scan pour cette branche'">
+                  <input type="checkbox" [checked]="vulnOnly()" [disabled]="!scanned()" (change)="go({ vuln: vulnOnly() ? null : '1' })" />
+                  ⚠ Fichiers avec failles
+                  @if (scanned()) { <span class="count">{{ vulnFiles().length }}</span> }
+                </label>
               </div>
 
               <div class="split" [class.with-file]="!!file()">
-                <section class="card tree">
-                  @if (treeLoading()) { <p class="muted">Chargement…</p> }
-                  @else {
-                    @if (path() !== '/') {
-                      <a class="item" (click)="go({ path: parent(path()), file: null })">📁 ..</a>
+                <section class="card tree" #treeBox>
+                  @if (treeError()) { <div class="msg err small">{{ treeError() }}</div> }
+                  @if (vulnOnly()) {
+                    @for (f of vulnFiles(); track f.path) {
+                      <a class="item" [class.sel]="file() === f.path" (click)="go({ file: f.path })" [title]="f.path">
+                        <span class="sev-dot" [class]="f.worst"></span>
+                        <span class="vf-name">{{ f.name }}</span>
+                        <span class="vf-dir">{{ f.dir }}</span>
+                        <span class="vf-count">{{ f.vulns.length }}</span>
+                      </a>
+                    } @empty { <p class="muted">Aucun fichier lié à une faille sur cette branche.</p> }
+                  } @else {
+                    @if (rows().length === 0 && loadingDirs().has('/')) { <p class="muted">Chargement…</p> }
+                    @for (r of rows(); track r.path) {
+                      <a class="item" [class.sel]="file() === r.path" [style.padding-left.px]="8 + r.depth * 16"
+                         (click)="r.isFolder ? toggle(r.path) : go({ file: r.path })" [title]="r.path">
+                        @if (r.isFolder) {
+                          <span class="chev">{{ loadingDirs().has(r.path) ? '…' : (expanded().has(r.path) ? '▾' : '▸') }}</span>📁
+                        } @else {
+                          <span class="chev"></span>
+                          @if (vulnByFile().get(r.path); as vf) { <span class="sev-dot" [class]="vf.worst" [title]="vf.vulns.length + ' faille(s)'"></span> } @else { 📄 }
+                        }
+                        {{ r.name }}
+                      </a>
+                    } @empty {
+                      @if (!loadingDirs().has('/')) { <p class="muted">Dépôt vide.</p> }
                     }
-                    @for (it of tree(); track it.path) {
-                      @if (it.isFolder) {
-                        <a class="item" (click)="go({ path: it.path, file: null })">📁 {{ it.name }}</a>
-                      } @else {
-                        <a class="item" [class.sel]="file() === it.path" (click)="go({ file: it.path })">📄 {{ it.name }}</a>
-                      }
-                    } @empty { <p class="muted">Dossier vide.</p> }
                   }
                 </section>
 
@@ -89,13 +109,38 @@ interface Commit { commitId: string; author: string; date: string; message: stri
                       <a class="btn" [href]="rawUrl()" download>Télécharger</a>
                       <button class="btn" (click)="go({ file: null })">Fermer</button>
                     </div>
+                    @if (fileVulns().length) {
+                      <div class="vuln-panel">
+                        <div class="vp-title">{{ fileVulns().length }} faille(s) liée(s) à ce fichier</div>
+                        @for (v of fileVulns(); track $index) {
+                          <div class="vp-row">
+                            <span class="sev" [class]="v.severity">{{ sevLabel(v.severity) }}</span>
+                            <b>{{ v.name }}&#64;{{ v.installedVersion }}</b>
+                            @if (v.direct === false) { <span class="muted">transitive</span> }
+                            <a [href]="v.url" target="_blank" rel="noopener">{{ v.id || 'avis' }}</a>
+                            <span class="vp-title-text">{{ v.title }}</span>
+                            @if (v.fixedIn) { <span class="fix">→ {{ v.fixedIn }}</span> }
+                          </div>
+                        }
+                        @if (hitLines().length) {
+                          <div class="vp-lines">
+                            Lignes mentionnant ces paquets :
+                            @for (l of hitLines().slice(0, 60); track l) { <a (click)="jump(l)">{{ l }}</a> }
+                            @if (hitLines().length > 60) { <span class="muted">… +{{ hitLines().length - 60 }}</span> }
+                          </div>
+                        }
+                      </div>
+                    }
                     @if (viewLoading()) { <p class="muted pad">Chargement…</p> }
                     @else if (view(); as v) {
                       @if (v.binary) {
                         <p class="muted pad">Fichier binaire : pas d'aperçu, utiliser « Télécharger ».</p>
                       } @else {
                         @if (v.truncated) { <p class="warn">Aperçu limité au premier Mo du fichier.</p> }
-                        <div class="code"><pre class="ln">{{ lineNumbers() }}</pre><pre class="src">{{ v.content }}</pre></div>
+                        <div class="code" #codeBox>
+                          @for (l of hitLines(); track l) { <div class="hl" [style.top.px]="8 + (l - 1) * 18"></div> }
+                          <pre class="ln">{{ lineNumbers() }}</pre><pre class="src">{{ v.content }}</pre>
+                        </div>
                       }
                     }
                   </section>
@@ -164,6 +209,29 @@ interface Commit { commitId: string; author: string; date: string; message: stri
     .crumbs { font-size: 13px; display: flex; gap: 6px; flex-wrap: wrap; color: #94a3b8; }
     .crumbs a { color: #4f46e5; cursor: pointer; }
     .crumbs a:hover { text-decoration: underline; }
+    .crumbs .spacer { flex: 1; }
+    .vuln-toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; color: #475569; background: white; border: 1px solid #e2e8f0; padding: 4px 10px; border-radius: 14px; cursor: pointer; }
+    .vuln-toggle.on { border-color: #f87171; color: #b91c1c; background: #fef2f2; font-weight: 600; }
+    .vuln-toggle.disabled { opacity: .5; cursor: default; }
+    .vuln-toggle .count { background: #fee2e2; color: #b91c1c; border-radius: 8px; padding: 0 6px; font-size: 11px; font-weight: 700; }
+    .chev { display: inline-block; width: 14px; color: #94a3b8; font-size: 11px; }
+    .sev-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 4px 0 2px; flex-shrink: 0; }
+    .critical { background: #be185d; } .high { background: #dc2626; } .moderate { background: #ea580c; } .low { background: #ca8a04; } .info { background: #94a3b8; }
+    .vf-name { font-weight: 600; }
+    .vf-dir { color: #94a3b8; font-size: 11px; margin-left: 6px; overflow: hidden; text-overflow: ellipsis; }
+    .vf-count { margin-left: auto; padding-left: 8px; font-size: 11px; font-weight: 700; color: #b91c1c; }
+    .tree a.item { display: flex; align-items: center; gap: 2px; }
+    .vuln-panel { border-bottom: 1px solid #fecaca; background: #fff7f7; padding: 8px 12px; font-size: 12px; max-height: 220px; overflow: auto; }
+    .vp-title { font-weight: 700; color: #b91c1c; margin-bottom: 4px; }
+    .vp-row { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; flex-wrap: wrap; }
+    .vp-row a { color: #4f46e5; }
+    .vp-title-text { color: #475569; }
+    .fix { color: #15803d; font-weight: 600; }
+    .sev { color: white; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 6px; text-transform: uppercase; }
+    .vp-lines { margin-top: 6px; color: #475569; display: flex; flex-wrap: wrap; gap: 6px; }
+    .vp-lines a { color: #4f46e5; cursor: pointer; font-family: ui-monospace, Consolas, monospace; }
+    .hl { position: absolute; left: 0; right: 0; height: 18px; background: rgba(250, 204, 21, .28); pointer-events: none; }
+    .msg.err.small { font-size: 12px; padding: 6px 8px; margin-bottom: 6px; }
     .split > * { min-width: 0; }
     .split { display: grid; grid-template-columns: minmax(240px, 1fr); gap: 12px; align-items: start; }
     .split.with-file, .split:has(.viewer) { grid-template-columns: minmax(220px, 320px) 1fr; }
@@ -177,9 +245,9 @@ interface Commit { commitId: string; author: string; date: string; message: stri
     .spacer { flex: 1; }
     .btn { background: white; border: 1px solid #e2e8f0; padding: 4px 10px; border-radius: 6px; font-size: 12px; cursor: pointer; color: #334155; text-decoration: none; }
     .btn:hover { border-color: #6366f1; color: #4f46e5; }
-    .code { display: flex; max-height: calc(100vh - 230px); overflow: auto; font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
-    .code pre { margin: 0; padding: 8px 10px; }
-    .ln { color: #94a3b8; text-align: right; user-select: none; background: #f8fafc; border-right: 1px solid #e2e8f0; position: sticky; left: 0; }
+    .code { position: relative; display: flex; max-height: calc(100vh - 230px); overflow: auto; font: 12px/18px ui-monospace, SFMono-Regular, Consolas, monospace; }
+    .code pre { margin: 0; padding: 8px 10px; font: inherit; position: relative; }
+    .ln { color: #94a3b8; text-align: right; user-select: none; background: rgba(248, 250, 252, .8); border-right: 1px solid #e2e8f0; position: sticky; left: 0; }
     .src { color: #0f172a; white-space: pre; tab-size: 4; }
     .readme { margin: 0; padding: 12px; font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; color: #334155; max-height: calc(100vh - 230px); overflow: auto; }
     .warn { background: #fef3c7; color: #92400e; font-size: 12px; margin: 0; padding: 6px 12px; }
@@ -199,31 +267,77 @@ export class RepoBrowserComponent implements OnInit {
   private route = inject(ActivatedRoute);
   private router = inject(Router);
   private destroyRef = inject(DestroyRef);
+  private codeBox = viewChild<ElementRef<HTMLElement>>('codeBox');
 
   info = signal<RepoInfo | null>(null);
   error = signal('');
   branch = signal('');
-  path = signal('/');
   file = signal<string | null>(null);
   tab = signal<'files' | 'commits' | 'scan'>('files');
+  vulnOnly = signal(false);
 
-  tree = signal<TreeItem[]>([]);
-  treeLoading = signal(false);
+  /** Contenu des dossiers déjà chargés (chemin → enfants), dossiers dépliés, dossiers en cours de chargement. */
+  children = signal<Map<string, TreeItem[]>>(new Map());
+  expanded = signal<Set<string>>(new Set(['/']));
+  loadingDirs = signal<Set<string>>(new Set());
+  treeError = signal('');
+
   view = signal<FileView | null>(null);
   viewLoading = signal(false);
   readme = signal<string | null>(null);
   commits = signal<Commit[]>([]);
   commitsLoading = signal(false);
-  scan = signal<BranchScanResult[]>([]);
+  scanAll = signal<BranchScanResult[]>([]);
   scanLoading = signal(false);
 
   private base = '';
-  private loaded = { tree: '', file: '', commits: '', scan: false };
+  private loaded = { branch: '', file: '', commits: '' };
 
-  crumbs = computed(() => {
-    const parts = this.path().split('/').filter(Boolean);
-    return parts.map((name, i) => ({ name, path: '/' + parts.slice(0, i + 1).join('/') }));
+  /** Arborescence aplatie : seuls les dossiers dépliés montrent leurs enfants. */
+  rows = computed(() => {
+    const out: (TreeItem & { depth: number })[] = [];
+    const kids = this.children(), open = this.expanded();
+    const walk = (dir: string, depth: number) => {
+      for (const it of kids.get(dir) ?? []) {
+        out.push({ ...it, depth });
+        if (it.isFolder && open.has(it.path)) walk(it.path, depth + 1);
+      }
+    };
+    walk('/', 0);
+    return out;
   });
+
+  /** Résultat du scan de la branche affichée (null si la branche n'est pas scannée). */
+  scanned = computed(() => this.scanAll().find(b => b.name === this.branch()) ?? null);
+  scan = computed(() => this.scanAll());
+
+  /** Fichiers qui déclarent un paquet vulnérable, pire sévérité d'abord. */
+  vulnFiles = computed(() => {
+    const map = new Map<string, VulnerablePackage[]>();
+    for (const v of this.scanned()?.vulnerabilities.packages ?? [])
+      for (const f of v.files ?? []) { if (!map.has(f)) map.set(f, []); map.get(f)!.push(v); }
+    return [...map.entries()].map(([path, vulns]) => {
+      const worst = vulns.map(v => v.severity).sort((a, b) => rank(a) - rank(b))[0];
+      const i = path.lastIndexOf('/');
+      return { path, vulns, worst, name: path.slice(i + 1), dir: path.slice(0, Math.max(i, 1)) };
+    }).sort((a, b) => rank(a.worst) - rank(b.worst) || b.vulns.length - a.vulns.length || a.path.localeCompare(b.path));
+  });
+  vulnByFile = computed(() => new Map(this.vulnFiles().map(f => [f.path, f])));
+  fileVulns = computed(() => (this.vulnByFile().get(this.file() ?? '')?.vulns ?? []).slice().sort((a, b) => rank(a.severity) - rank(b.severity)));
+
+  /** Lignes du fichier affiché qui mentionnent un paquet vulnérable (surlignées). */
+  hitLines = computed(() => {
+    const content = this.view()?.content;
+    const vulns = this.fileVulns();
+    if (!content || !vulns.length) return [] as number[];
+    const names = [...new Set(vulns.map(v => v.name.includes(':') ? v.name.split(':').pop()! : v.name))];
+    const re = new RegExp(`(^|[^\\w@.-])(${names.map(escapeRe).join('|')})($|[^\\w.-])`, 'i');
+    const hits: number[] = [];
+    content.split('\n').forEach((line, i) => { if (re.test(line)) hits.push(i + 1); });
+    return hits;
+  });
+
+  fileCrumbs = computed(() => (this.file() ?? '').split('/').filter(Boolean));
   fileName = computed(() => this.file()?.split('/').pop() ?? '');
   lineNumbers = computed(() => {
     const n = (this.view()?.content ?? '').split('\n').length;
@@ -239,7 +353,8 @@ export class RepoBrowserComponent implements OnInit {
         if (base !== this.base) {
           this.base = base;
           this.info.set(null);
-          this.loaded = { tree: '', file: '', commits: '', scan: false };
+          this.error.set('');
+          this.loaded = { branch: '', file: '', commits: '' };
           this.http.get<RepoInfo>(base).subscribe({
             next: i => { this.info.set(i); this.apply(q.get('branch') || i.defaultBranch || i.branches[0] || '', q); },
             error: e => this.error.set(apiError(e)),
@@ -251,45 +366,100 @@ export class RepoBrowserComponent implements OnInit {
       });
   }
 
-  private apply(branch: string, q: import('@angular/router').ParamMap) {
+  private apply(branch: string, q: ParamMap) {
     this.branch.set(branch);
-    this.path.set(q.get('path') || '/');
     this.file.set(q.get('file'));
     this.tab.set((q.get('tab') as any) || 'files');
+    this.vulnOnly.set(q.get('vuln') === '1');
 
+    if (this.loaded.branch !== branch) {
+      // nouvelle branche : arborescence repartie de la racine
+      this.loaded.branch = branch;
+      this.loaded.file = '';
+      this.children.set(new Map());
+      this.expanded.set(new Set(['/']));
+      this.readme.set(null);
+      this.loadDir('/');
+    }
     if (this.tab() === 'files') {
-      const tk = `${branch}|${this.path()}`;
-      if (tk !== this.loaded.tree) { this.loaded.tree = tk; this.loadTree(); }
-      const fk = `${branch}|${this.file()}`;
-      if (this.file() && fk !== this.loaded.file) { this.loaded.file = fk; this.loadFile(); }
+      const f = this.file();
+      const fk = `${branch}|${f}`;
+      if (f && fk !== this.loaded.file) {
+        this.loaded.file = fk;
+        this.loadFile();
+        this.revealFile(f);
+      }
     } else if (this.tab() === 'commits' && this.loaded.commits !== branch) {
       this.loaded.commits = branch;
       this.loadCommits();
     }
   }
 
-  go(change: { branch?: string; path?: string; file?: string | null; tab?: string }) {
+  go(change: { branch?: string; file?: string | null; tab?: string; vuln?: string | null }) {
     this.router.navigate([], { relativeTo: this.route, queryParamsHandling: 'merge', queryParams: change });
   }
 
-  parent(p: string) { const i = p.lastIndexOf('/'); return i <= 0 ? '/' : p.slice(0, i); }
+  /** Clic sur un dossier : déplie (chargement à la demande) ou replie. */
+  toggle(path: string) {
+    const open = new Set(this.expanded());
+    if (open.has(path)) { open.delete(path); this.expanded.set(open); return; }
+    open.add(path);
+    this.expanded.set(open);
+    if (!this.children().has(path)) this.loadDir(path);
+  }
+
+  /** Déplie les dossiers parents d'un fichier ouvert depuis le filtre ou un lien. */
+  private revealFile(file: string) {
+    const parts = file.split('/').filter(Boolean).slice(0, -1);
+    const open = new Set(this.expanded());
+    let dir = '';
+    for (const part of parts) {
+      dir += '/' + part;
+      open.add(dir);
+      if (!this.children().has(dir)) this.loadDir(dir);
+    }
+    this.expanded.set(open);
+  }
+
+  jump(line: number) {
+    const box = this.codeBox()?.nativeElement;
+    if (box) box.scrollTo({ top: Math.max(0, 8 + (line - 1) * 18 - 80), behavior: 'smooth' });
+  }
+
+  sevLabel(s: string) { return ({ critical: 'critique', high: 'élevée', moderate: 'modérée', low: 'faible' } as Record<string, string>)[s] ?? s; }
 
   private q(extra: Record<string, string>) {
     return '?' + new URLSearchParams({ branch: this.branch(), ...extra }).toString();
   }
 
-  private loadTree() {
-    this.treeLoading.set(true);
-    this.readme.set(null);
-    this.http.get<{ items: TreeItem[] }>(`${this.base}/tree${this.q({ path: this.path() })}`).subscribe({
+  private setLoading(path: string, on: boolean) {
+    const s = new Set(this.loadingDirs());
+    on ? s.add(path) : s.delete(path);
+    this.loadingDirs.set(s);
+  }
+
+  private loadDir(path: string) {
+    const branch = this.branch();
+    this.setLoading(path, true);
+    this.treeError.set('');
+    this.http.get<{ items: TreeItem[] }>(`${this.base}/tree${this.q({ path })}`).subscribe({
       next: r => {
-        this.tree.set(r.items);
-        this.treeLoading.set(false);
-        const readme = r.items.find(i => !i.isFolder && /^readme(\.md|\.txt)?$/i.test(i.name));
-        if (readme) this.http.get<FileView>(`${this.base}/file${this.q({ path: readme.path })}`)
-          .subscribe({ next: f => this.readme.set(f.binary ? null : f.content), error: () => {} });
+        this.setLoading(path, false);
+        if (branch !== this.branch()) return; // réponse d'une branche quittée entre-temps
+        const m = new Map(this.children());
+        m.set(path, r.items);
+        this.children.set(m);
+        if (path === '/') {
+          const readme = r.items.find(i => !i.isFolder && /^readme(\.md|\.txt)?$/i.test(i.name));
+          if (readme) this.http.get<FileView>(`${this.base}/file${this.q({ path: readme.path })}`)
+            .subscribe({ next: f => this.readme.set(f.binary ? null : f.content), error: () => {} });
+        }
       },
-      error: e => { this.tree.set([]); this.treeLoading.set(false); this.error.set(apiError(e)); },
+      error: e => {
+        this.setLoading(path, false);
+        const open = new Set(this.expanded()); open.delete(path); this.expanded.set(open);
+        this.treeError.set(`${path} : ${apiError(e)}`);
+      },
     });
   }
 
@@ -298,7 +468,7 @@ export class RepoBrowserComponent implements OnInit {
     this.view.set(null);
     this.http.get<FileView>(`${this.base}/file${this.q({ path: this.file()! })}`).subscribe({
       next: f => { this.view.set(f); this.viewLoading.set(false); },
-      error: e => { this.viewLoading.set(false); this.error.set(apiError(e)); },
+      error: e => { this.viewLoading.set(false); this.treeError.set(`${this.file()} : ${apiError(e)}`); },
     });
   }
 
@@ -313,10 +483,12 @@ export class RepoBrowserComponent implements OnInit {
   private loadScan(repoId: string) {
     this.scanLoading.set(true);
     this.http.get<ScanResponse>(`/api/repositories?repoIds=${encodeURIComponent(repoId)}`).subscribe({
-      next: r => { this.scan.set(r.repos[0]?.branches.filter(b => b.exists) ?? []); this.scanLoading.set(false); },
+      next: r => { this.scanAll.set(r.repos[0]?.branches.filter(b => b.exists) ?? []); this.scanLoading.set(false); },
       error: () => this.scanLoading.set(false),
     });
   }
 }
 
 function enc(s: string | null) { return encodeURIComponent(s ?? ''); }
+function escapeRe(s: string) { return s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'); }
+function rank(s: string) { return ({ critical: 0, high: 1, moderate: 2, low: 3 } as Record<string, number>)[s] ?? 4; }

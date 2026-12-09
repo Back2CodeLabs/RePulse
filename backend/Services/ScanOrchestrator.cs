@@ -144,6 +144,15 @@ public class ScanOrchestrator(
         var packageJson    = packageJsonTask.Result;
         var csprojContents = csprojTasks.Select(t => t.Result).Where(c => c != null).Cast<string>().ToList();
         var packages       = new List<PackageRef>();
+        // Fichier(s) qui déclarent chaque paquet : permet de filtrer, dans la consultation du dépôt, les fichiers liés à une faille
+        var origins = new Dictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
+        void Origin(string eco, string name, string? file)
+        {
+            if (file == null) return;
+            var key = $"{eco}|{name}";
+            if (!origins.TryGetValue(key, out var set)) origins[key] = set = new(StringComparer.Ordinal);
+            set.Add(file);
+        }
 
         // --- npm : versions installées du lockfile (transitives comprises), sinon package.json
         if (!string.IsNullOrWhiteSpace(packageJson))
@@ -157,6 +166,8 @@ public class ScanOrchestrator(
                 catch (Exception ex) { diag.Errors.Add($"package-lock.json illisible : {ex.Message}"); }
             }
             packages.AddRange(locked is { Count: > 0 } ? locked : direct);
+            foreach (var p in direct) Origin("npm", p.Name, packageJsonPath);
+            if (locked is { Count: > 0 }) foreach (var p in locked) Origin("npm", p.Name, packageLockPath);
         }
         else if (packageJsonPath != null)
         {
@@ -173,7 +184,10 @@ public class ScanOrchestrator(
             var central = NearestCentral(path, centralByDir);
             foreach (var (name, version) in CsprojParser.ParsePackages(content))
             {
-                var v = string.IsNullOrEmpty(version) && central != null && central.TryGetValue(name, out var cv) ? cv : version;
+                var fromCentral = string.IsNullOrEmpty(version) && central != null && central.ContainsKey(name);
+                var v = fromCentral ? central![name] : version;
+                Origin("NuGet", name, path);
+                if (fromCentral) Origin("NuGet", name, NearestCentralPath(path, propsPaths));
                 diag.NugetPackages.Add(string.IsNullOrEmpty(v) ? name : $"{name}@{v}");
                 if (!string.IsNullOrEmpty(v)) packages.Add(new("NuGet", name, v, true));
                 else diag.Errors.Add($"{name} : version introuvable ({path}), non vérifié");
@@ -181,8 +195,10 @@ public class ScanOrchestrator(
         }
 
         // --- PyPI / Maven
-        if (requirementsTask.Result is { } req) packages.AddRange(PackageParsers.PipRequirements(req));
-        if (pomTask.Result is { } pom) packages.AddRange(PackageParsers.MavenPom(pom));
+        if (requirementsTask.Result is { } req)
+            foreach (var p in PackageParsers.PipRequirements(req)) { packages.Add(p); Origin(p.Ecosystem, p.Name, requirementsPath); }
+        if (pomTask.Result is { } pom)
+            foreach (var p in PackageParsers.MavenPom(pom)) { packages.Add(p); Origin(p.Ecosystem, p.Name, pomPath); }
         diag.OtherPackages.AddRange(packages.Where(p => p.Ecosystem is "PyPI" or "Maven").Select(p => $"{p.Ecosystem}:{p.Name}@{p.Version}"));
         diag.Packages = [.. packages
             .Select(p => new PackageEntry { Ecosystem = p.Ecosystem, Name = p.Name, Version = p.Version, Direct = p.Direct })
@@ -198,6 +214,8 @@ public class ScanOrchestrator(
         {
             vulns = await vulnService.CheckVulnerabilitiesAsync(packages);
             diag.Errors.AddRange(vulns.Errors);
+            foreach (var v in vulns.Packages)
+                if (origins.TryGetValue($"{v.Ecosystem}|{v.Name}", out var files)) v.Files = [.. files];
         }
         catch (Exception ex) { diag.Errors.Add($"Vulnerability check error: {ex.Message}"); vulns = new(); }
 
@@ -223,6 +241,16 @@ public class ScanOrchestrator(
         for (var dir = DirOf(csprojPath); ; dir = DirOf(dir))
         {
             if (byDir.TryGetValue(dir, out var c)) return c;
+            if (dir.Length == 0) return null;
+        }
+    }
+
+    private static string? NearestCentralPath(string csprojPath, List<string> propsPaths)
+    {
+        for (var dir = DirOf(csprojPath); ; dir = DirOf(dir))
+        {
+            var hit = propsPaths.FirstOrDefault(p => DirOf(p).Equals(dir, StringComparison.OrdinalIgnoreCase));
+            if (hit != null) return hit;
             if (dir.Length == 0) return null;
         }
     }

@@ -87,6 +87,11 @@ public class VulnerablePackage
     public string Title { get; set; } = "";
     public string Url { get; set; } = "";
     public string FixedIn { get; set; } = "";
+    /// <summary>Fichiers du dépôt qui déclarent ce paquet (package-lock.json, .csproj, Directory.Packages.props…).</summary>
+    public List<string> Files { get; set; } = [];
+
+    /// <summary>Copie propre à une branche (les avis en cache sont partagés entre dépôts).</summary>
+    public VulnerablePackage Copy() => (VulnerablePackage)MemberwiseClone();
 }
 
 public class AzureDevOpsSourceConfig

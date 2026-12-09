@@ -145,7 +145,7 @@ Bouton **⬇ Excel** du tableau de bord (dépôts sélectionnés, `GET /api/repo
 
 ## Consultation d'un dépôt
 
-Clic sur le nom d'un dépôt (tableau de bord, historique) : page **Dépôt** en lecture seule, avec choix de la branche, arborescence, aperçu des fichiers texte (1 Mo max, numéros de ligne), téléchargement, README du dossier affiché, 50 derniers commits et onglet Analyse (résultat du scan). L'état est dans l'URL : un lien vers un fichier se partage. Les accès passent par le PAT de la source (scope *Code (Read)* suffisant) : tout utilisateur connecté à RePulse voit ce que ce PAT voit.
+Clic sur le nom d'un dépôt (tableau de bord, historique) : page **Dépôt** en lecture seule, avec choix de la branche, arborescence dépliable (chargée à la demande), filtre **Fichiers avec failles** (fichiers qui déclarent un paquet vulnérable — `package-lock.json`, `.csproj`, `Directory.Packages.props`… — avec la liste des failles et les lignes concernées surlignées), aperçu des fichiers texte (1 Mo max, numéros de ligne), téléchargement, README du dossier affiché, 50 derniers commits et onglet Analyse (résultat du scan). L'état est dans l'URL : un lien vers un fichier se partage. Les accès passent par le PAT de la source (scope *Code (Read)* suffisant) : tout utilisateur connecté à RePulse voit ce que ce PAT voit.
 
 ## Détection des vulnérabilités
 
@@ -179,6 +179,7 @@ Ces trois points d'accès ne demandent pas de session ; tout le reste de l'API (
 - **Connexion** par e-mail + code, page Admin (utilisateurs, e-mail de test, scan complet).
 - **Scan planifié, historique, alertes e-mail** et **/metrics** Prometheus.
 - **OSV.dev** : npm (lockfile, transitives), NuGet (`Directory.Packages.props`), PyPI, Maven.
+- **1.3.0** : arborescence dépliable, filtre des fichiers liés à une faille, lignes surlignées, colonne Fichiers dans l'export.
 - **1.2.0** : export Excel exhaustif, regroupement par source (tableau de bord, sélection, historique), consultation des dépôts, branche `main` affichée sur les cartes, recherche du tableau de bord réactive.
 - **Robustesse** : un `HttpClient` réutilisé par source (au lieu d'un par requête), caches thread-safe, paramètres d'URL échappés, erreurs d'authentification Azure DevOps remontées, endpoint `/health/sources`.
 
