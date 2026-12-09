@@ -37,6 +37,7 @@ public static class EnvAliases
         ["ALERT_MIN_SEVERITY"] = "Schedule:AlertMinSeverity",
         ["SCAN_SCHEDULE_HOURS"] = "Schedule:ScanHours",
         ["HISTORY_DAYS"] = "Schedule:HistoryDays",
+        ["SNAPSHOT_DAYS"] = "Schedule:SnapshotDays",
         ["VULN_PROVIDER"] = "Vulnerabilities:Provider",
         ["GITHUB_TOKEN"] = "GitHub:Token",
         ["SCAN_BRANCHES"] = "Scan:Branches",

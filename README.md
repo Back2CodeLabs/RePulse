@@ -130,6 +130,19 @@ Un scan complet de tous les dépôts tourne toutes les `SCAN_SCHEDULE_HOURS` h (
 
 Si de nouvelles vulnérabilités de sévérité ≥ `ALERT_MIN_SEVERITY` (défaut `high`) apparaissent sur les branches `ALERT_BRANCHES` (défaut `master,main`) par rapport au scan précédent, **un seul e-mail groupé** part vers `ALERT_EMAILS` (dépôt, paquet, version installée, CVE, version corrective, lien). Le premier scan sert de référence et un dépôt nouvellement apparu non plus ne déclenche pas d'alerte : pas de rafale au démarrage.
 
+## Tableau de bord
+
+La page d'accueil résume le **dernier scan complet** (tous les dépôts, toutes les sources, branches d'un même dépôt fusionnées) en deux volets distincts :
+
+- **Sécurité** : failles par sévérité, dépôts touchés, part transitive / corrigeable, évolution, dépôts les plus exposés, failles les plus graves et répandues (CVE, version corrective, nombre de dépôts).
+- **Obsolescence** : chaque framework (Angular, .NET, .NET Framework, Node.js via `engines.node`, React, Vue) avec la version utilisée, **sa date de fin de support**, la dernière version et **sa date de fin de support** (source [endoflife.date](https://endoflife.date)) ; composants hors support, en fin de support sous 6 mois, à monter de version, à jour.
+
+Navigation : barre commune (Tableau de bord · Dépôts · Historique · Admin), bouton **← Retour** sur la page d'un dépôt ; l'écran Dépôts garde ses résultats, filtres et position au retour.
+
+## Historique et évolution
+
+Chaque scan complet est **archivé** (`data/scans/*.json.gz`, conservé `SNAPSHOT_DAYS` jours, 90 par défaut) et exportable en Excel depuis la page Historique. L'historique (`HISTORY_DAYS`, 365 j) garde les compteurs globaux, par source et **par dépôt** : courbes globales / par source (Historique) et par dépôt (onglet **Évolution** de la page du dépôt).
+
 ## Export Excel
 
 Bouton **⬇ Excel** du tableau de bord (dépôts sélectionnés, `GET /api/repositories/export?repoIds=…`) et de la page Historique (dernier scan complet, toutes sources, `GET /api/history/last/export`). Un onglet par type d'information, une ligne par élément, sans formule, filtres et en-têtes figés ; chaque onglet commence par Source / Projet / Dépôt / Branche pour croiser les feuilles :
@@ -179,6 +192,7 @@ Ces trois points d'accès ne demandent pas de session ; tout le reste de l'API (
 - **Connexion** par e-mail + code, page Admin (utilisateurs, e-mail de test, scan complet).
 - **Scan planifié, historique, alertes e-mail** et **/metrics** Prometheus.
 - **OSV.dev** : npm (lockfile, transitives), NuGet (`Directory.Packages.props`), PyPI, Maven.
+- **1.4.0** : tableau de bord sécurité / obsolescence avec dates de fin de support, navigation commune et retour, scans archivés exportables, évolution par dépôt.
 - **1.3.0** : arborescence dépliable, filtre des fichiers liés à une faille, lignes surlignées, colonne Fichiers dans l'export.
 - **1.2.0** : export Excel exhaustif, regroupement par source (tableau de bord, sélection, historique), consultation des dépôts, branche `main` affichée sur les cartes, recherche du tableau de bord réactive.
 - **Robustesse** : un `HttpClient` réutilisé par source (au lieu d'un par requête), caches thread-safe, paramètres d'URL échappés, erreurs d'authentification Azure DevOps remontées, endpoint `/health/sources`.

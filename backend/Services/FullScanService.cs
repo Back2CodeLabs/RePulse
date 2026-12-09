@@ -18,6 +18,10 @@ public class HistoryEntry
     public int OutdatedFrameworks { get; set; }
     public double DurationSeconds { get; set; }
     public int NewAlerts { get; set; }
+    public int EolFrameworks { get; set; }
+    public int EndingSoonFrameworks { get; set; }
+    /// <summary>Même décompte, par dépôt (vide avant la 1.4.0) : évolution dépôt par dépôt.</summary>
+    public List<RepoSummary> ByRepo { get; set; } = [];
     /// <summary>Même décompte, par source (vide pour les scans antérieurs à la 1.2.0).</summary>
     public List<SourceSummary> BySource { get; set; } = [];
 }
@@ -31,6 +35,14 @@ public class SourceSummary
     public int Moderate { get; set; }
     public int Low { get; set; }
     public int OutdatedFrameworks { get; set; }
+    public int EolFrameworks { get; set; }
+    public int EndingSoonFrameworks { get; set; }
+}
+
+public class RepoSummary : SourceSummary
+{
+    public string RepoId { get; set; } = "";
+    public string Name { get; set; } = "";
 }
 
 public class FullScanSnapshot
@@ -58,6 +70,9 @@ public class FullScanService(
     private readonly Lock _fileLock = new();
     private string HistoryPath => Path.Combine(app.Value.DataDir, "history.json");
     private string SnapshotPath => Path.Combine(app.Value.DataDir, "last-full-scan.json");
+    /// <summary>Scans complets archivés (un fichier .json.gz par scan), conservés SnapshotDays jours.</summary>
+    private string ScansDir => Path.Combine(app.Value.DataDir, "scans");
+    public static string StampOf(DateTime d) => d.ToUniversalTime().ToString("yyyyMMddHHmmss");
 
     public bool IsRunning => _running.CurrentCount == 0;
     public FullScanSnapshot? LastSnapshot { get; private set; }
@@ -121,6 +136,7 @@ public class FullScanService(
             lock (_fileLock)
             {
                 WriteAtomic(SnapshotPath, JsonSerializer.Serialize(snapshot, Json));
+                Archive(snapshot);
                 var history = ReadHistory();
                 history.Add(entry);
                 history.RemoveAll(h => h.ScannedAt < DateTime.UtcNow.AddDays(-Math.Max(1, schedule.Value.HistoryDays)));
@@ -137,6 +153,52 @@ public class FullScanService(
             logger.LogError(ex, "Scan complet ({Trigger}) en échec", trigger);
         }
         finally { _running.Release(); }
+    }
+
+    private void Archive(FullScanSnapshot snapshot)
+    {
+        try
+        {
+            Directory.CreateDirectory(ScansDir);
+            var path = Path.Combine(ScansDir, StampOf(snapshot.ScannedAt) + ".json.gz");
+            using (var fs = File.Create(path + ".tmp"))
+            using (var gz = new System.IO.Compression.GZipStream(fs, System.IO.Compression.CompressionLevel.SmallestSize))
+                JsonSerializer.Serialize(gz, snapshot, Json);
+            File.Move(path + ".tmp", path, overwrite: true);
+            var limit = DateTime.UtcNow.AddDays(-Math.Max(1, schedule.Value.SnapshotDays));
+            foreach (var old in Directory.GetFiles(ScansDir, "*.json.gz").Where(f => File.GetLastWriteTimeUtc(f) < limit))
+                File.Delete(old);
+        }
+        catch (Exception ex) { logger.LogWarning(ex, "Archivage du scan impossible"); }
+    }
+
+    /// <summary>Scan archivé (stamp = yyyyMMddHHmmss UTC). null si absent ou purgé.</summary>
+    public FullScanSnapshot? LoadArchived(string stamp)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(stamp, "^[0-9]{14}$")) return null;
+        var path = Path.Combine(ScansDir, stamp + ".json.gz");
+        if (!File.Exists(path)) return null;
+        using var fs = File.OpenRead(path);
+        using var gz = new System.IO.Compression.GZipStream(fs, System.IO.Compression.CompressionMode.Decompress);
+        return JsonSerializer.Deserialize<FullScanSnapshot>(gz, Json);
+    }
+
+    public HashSet<string> ArchivedStamps() =>
+        Directory.Exists(ScansDir)
+            ? [.. Directory.GetFiles(ScansDir, "*.json.gz").Select(f => Path.GetFileName(f)[..14])]
+            : [];
+
+    /// <summary>Évolution d'un dépôt : une ligne par scan complet où il figure.</summary>
+    public List<object> RepoSeries(string repoId, int days)
+    {
+        lock (_fileLock)
+            return [.. ReadHistory()
+                .Where(h => h.ScannedAt >= DateTime.UtcNow.AddDays(-days))
+                .OrderBy(h => h.ScannedAt)
+                .SelectMany(h => h.ByRepo.Where(r => r.RepoId == repoId).Select(r => (object)new
+                {
+                    h.ScannedAt, r.Critical, r.High, r.Moderate, r.Low, r.OutdatedFrameworks, r.EolFrameworks, r.EndingSoonFrameworks,
+                }))];
     }
 
     public List<HistoryEntry> GetHistory(int days)
@@ -158,11 +220,16 @@ public class FullScanService(
         File.Move(tmp, path, overwrite: true);
     }
 
-    private static SourceSummary Count(string source, IReadOnlyCollection<RepoScanResult> repos)
+    private static T Count<T>(string source, IReadOnlyCollection<RepoScanResult> repos) where T : SourceSummary, new()
     {
         var branches = repos.SelectMany(r => r.Branches).Where(b => b.Exists).ToList();
-        return new SourceSummary
+        // Frameworks dédoublonnés par dépôt (le même Angular sur develop et master ne compte qu'une fois)
+        var fw = repos.SelectMany(r => r.Branches.Where(b => b.Exists).SelectMany(b => b.Frameworks)
+                     .DistinctBy(f => $"{f.Name}|{f.CurrentVersion}")).ToList();
+        return new T
         {
+            EolFrameworks = fw.Count(f => f.SupportStatus == "eol"),
+            EndingSoonFrameworks = fw.Count(f => f.SupportStatus == "ending-soon"),
             Source = source,
             RepoCount = repos.Count,
             Critical = branches.Sum(b => b.Vulnerabilities.Critical),
@@ -179,11 +246,11 @@ public class FullScanService(
         snap.ScannedAt,
         sources = snap.Repos.GroupBy(r => r.SourceLabel).OrderBy(g => g.Key).Select(g => new
         {
-            summary = Count(g.Key, [.. g]),
+            summary = Count<SourceSummary>(g.Key, [.. g]),
             repos = g.OrderBy(r => r.Project).ThenBy(r => r.Name).Select(r => new
             {
                 r.Id, r.Name, r.Project, r.WebUrl,
-                counts = Count(g.Key, [r]),
+                counts = Count<SourceSummary>(g.Key, [r]),
                 branches = r.Branches.Where(b => b.Exists).Select(b => b.Name),
             }),
         }),
@@ -194,7 +261,10 @@ public class FullScanService(
         var branches = s.Repos.SelectMany(r => r.Branches).Where(b => b.Exists).ToList();
         return new HistoryEntry
         {
-            BySource = [.. s.Repos.GroupBy(r => r.SourceLabel).OrderBy(g => g.Key).Select(g => Count(g.Key, [.. g]))],
+            BySource = [.. s.Repos.GroupBy(r => r.SourceLabel).OrderBy(g => g.Key).Select(g => Count<SourceSummary>(g.Key, [.. g]))],
+            ByRepo = [.. s.Repos.Select(r => { var c = Count<RepoSummary>(r.SourceLabel, [r]); c.RepoId = r.Id; c.Name = r.Name; return c; })],
+            EolFrameworks = s.Repos.Sum(r => Count<SourceSummary>("", [r]).EolFrameworks),
+            EndingSoonFrameworks = s.Repos.Sum(r => Count<SourceSummary>("", [r]).EndingSoonFrameworks),
             ScannedAt = s.ScannedAt,
             Trigger = trigger,
             RepoCount = s.Repos.Count,

@@ -1,11 +1,13 @@
 import { Component, OnInit, computed, inject, signal, DestroyRef, ElementRef, viewChild } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ActivatedRoute, ParamMap, Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, ParamMap, Router } from '@angular/router';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { combineLatest } from 'rxjs';
 import { apiError } from '../../services/auth.service';
 import { BranchPanelComponent } from '../branch-panel/branch-panel.component';
+import { NavComponent } from '../nav/nav.component';
+import { TrendChartComponent, VULN_SERIES, FW_SERIES } from '../trend-chart/trend-chart.component';
 import { BranchScanResult, ScanResponse, VulnerablePackage } from '../../models/repository.model';
 
 interface RepoInfo { id: string; name: string; project: string; source: string; webUrl: string; size: number; defaultBranch: string; branches: string[]; }
@@ -20,17 +22,12 @@ interface Commit { commitId: string; author: string; date: string; message: stri
 @Component({
   selector: 'app-repo-browser',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, RouterLink, BranchPanelComponent],
+  imports: [DatePipe, DecimalPipe, BranchPanelComponent, NavComponent, TrendChartComponent],
   template: `
     <div class="layout">
-      <header class="header">
-        <a class="brand" routerLink="/"><span class="logo-re">Re</span><span class="logo-pulse">Pulse</span></a>
-        <span class="title">Consultation du dépôt</span>
-        @if (info(); as i) {
-          <a class="ext" [href]="i.webUrl" target="_blank" rel="noopener">Ouvrir dans Azure DevOps ↗</a>
-        }
-        <a class="back" routerLink="/">← Tableau de bord</a>
-      </header>
+      <app-nav [back]="true">
+        @if (info(); as i) { <a class="ext" [href]="i.webUrl" target="_blank" rel="noopener">Ouvrir dans Azure DevOps ↗</a> }
+      </app-nav>
 
       @if (error()) {
         <div class="content"><div class="msg err">{{ error() }}</div></div>
@@ -49,6 +46,7 @@ interface Commit { commitId: string; author: string; date: string; message: stri
             <button [class.active]="tab() === 'files'" (click)="go({ tab: 'files' })">Fichiers</button>
             <button [class.active]="tab() === 'commits'" (click)="go({ tab: 'commits' })">Commits</button>
             <button [class.active]="tab() === 'scan'" (click)="go({ tab: 'scan' })">Analyse</button>
+            <button [class.active]="tab() === 'trend'" (click)="go({ tab: 'trend' })">Évolution</button>
           </nav>
         </div>
 
@@ -172,6 +170,31 @@ interface Commit { commitId: string; author: string; date: string; message: stri
               </section>
             }
 
+            @case ('trend') {
+              <section class="card">
+                <h3 class="t">Failles dans le temps (scans complets, toutes branches)</h3>
+                <app-trend-chart [points]="series()" [series]="vulnSeries" [height]="170" />
+              </section>
+              <section class="card">
+                <h3 class="t">Frameworks : obsolescence et fins de support</h3>
+                <app-trend-chart [points]="fwSeriesPoints()" [series]="fwSeries" [height]="120" />
+              </section>
+              <section class="card">
+                <table>
+                  <thead><tr><th>Scan</th><th>Critiques</th><th>Élevées</th><th>Modérées</th><th>Faibles</th><th>Frameworks obsolètes</th><th>Hors support</th><th>Fin &lt; 6 mois</th></tr></thead>
+                  <tbody>
+                    @for (p of seriesDesc(); track p.scannedAt) {
+                      <tr>
+                        <td class="nowrap">{{ p.scannedAt | date:'dd/MM/yyyy HH:mm' }}</td>
+                        <td>{{ p.critical }}</td><td>{{ p.high }}</td><td>{{ p.moderate }}</td><td>{{ p.low }}</td>
+                        <td>{{ p.outdatedFrameworks }}</td><td>{{ p.eolFrameworks }}</td><td>{{ p.endingSoonFrameworks }}</td>
+                      </tr>
+                    } @empty { <tr><td colspan="8" class="muted">Ce dépôt n'apparaît encore dans aucun scan complet (1.4.0 et suivants).</td></tr> }
+                  </tbody>
+                </table>
+              </section>
+            }
+
             @case ('scan') {
               @if (scanLoading()) { <p class="muted">Analyse en cours…</p> }
               @else if (scan().length === 0) { <p class="muted">Aucun résultat de scan pour ce dépôt.</p> }
@@ -194,7 +217,8 @@ interface Commit { commitId: string; author: string; date: string; message: stri
     .brand { font-size: 20px; font-weight: 800; text-decoration: none; }
     .logo-re { color: #818cf8; } .logo-pulse { color: white; }
     .title { color: #64748b; font-size: 13px; flex: 1; }
-    .back, .ext { color: #94a3b8; font-size: 13px; text-decoration: none; }
+    .ext { color: #94a3b8; font-size: 13px; text-decoration: none; }
+    h3.t { margin: 0 0 8px; font-size: 13px; color: #334155; }
     .back:hover, .ext:hover { color: #818cf8; }
     .repo-bar { background: white; border-bottom: 1px solid #e2e8f0; padding: 10px 24px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
     .repo-name { font-size: 17px; font-weight: 800; color: #1e293b; }
@@ -273,7 +297,13 @@ export class RepoBrowserComponent implements OnInit {
   error = signal('');
   branch = signal('');
   file = signal<string | null>(null);
-  tab = signal<'files' | 'commits' | 'scan'>('files');
+  tab = signal<'files' | 'commits' | 'scan' | 'trend'>('files');
+  readonly vulnSeries = VULN_SERIES;
+  readonly fwSeries = FW_SERIES;
+  series = signal<any[]>([]);
+  seriesDesc = computed(() => [...this.series()].reverse());
+  fwSeriesPoints = computed(() => this.series().map(h => ({ ...h,
+    outdatedFrameworks: Math.max(0, (h.outdatedFrameworks ?? 0) - (h.eolFrameworks ?? 0) - (h.endingSoonFrameworks ?? 0)) })));
   vulnOnly = signal(false);
 
   /** Contenu des dossiers déjà chargés (chemin → enfants), dossiers dépliés, dossiers en cours de chargement. */
@@ -360,6 +390,7 @@ export class RepoBrowserComponent implements OnInit {
             error: e => this.error.set(apiError(e)),
           });
           this.loadScan(p.get('id')!);
+          this.http.get<any[]>(`/api/history/repo/${enc(p.get('id'))}?days=90`).subscribe({ next: s => this.series.set(s ?? []), error: () => {} });
         } else if (this.info()) {
           this.apply(q.get('branch') || this.info()!.defaultBranch, q);
         }
@@ -396,7 +427,7 @@ export class RepoBrowserComponent implements OnInit {
   }
 
   go(change: { branch?: string; file?: string | null; tab?: string; vuln?: string | null }) {
-    this.router.navigate([], { relativeTo: this.route, queryParamsHandling: 'merge', queryParams: change });
+    this.router.navigate([], { relativeTo: this.route, queryParamsHandling: 'merge', queryParams: change, replaceUrl: true });
   }
 
   /** Clic sur un dossier : déplie (chargement à la demande) ou replie. */

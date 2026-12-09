@@ -5,7 +5,7 @@ using Repulse.Api.Models;
 
 namespace Repulse.Api.Services;
 
-public partial class FrameworkCheckService(ILogger<FrameworkCheckService> logger)
+public partial class FrameworkCheckService(ILogger<FrameworkCheckService> logger, EolService eol)
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
     // Accédé en parallèle par tous les scans de branches : doit être thread-safe.
@@ -31,6 +31,7 @@ public partial class FrameworkCheckService(ILogger<FrameworkCheckService> logger
         }
         checks.AddRange(dotnetChecks.Values);
 
+        await eol.EnrichAsync(checks);
         return checks;
     }
 
@@ -55,6 +56,14 @@ public partial class FrameworkCheckService(ILogger<FrameworkCheckService> logger
             {
                 var latest = await GetNpmLatestVersion("react");
                 checks.Add(BuildCheck("React", "react", CleanVersion(reactVersion), latest));
+            }
+
+            // Node.js : version minimale déclarée dans engines.node (">=20", "^22.11.0", "20.x")
+            if (root.TryGetProperty("engines", out var engines) && engines.TryGetProperty("node", out var nodeEl)
+                && System.Text.RegularExpressions.Regex.Match(nodeEl.GetString() ?? "", @"(\d+)(\.\d+)?") is { Success: true } nm)
+            {
+                var latestNode = await GetNpmLatestVersion("node");
+                checks.Add(BuildCheck("Node.js", "node", nm.Value, latestNode));
             }
 
             if (deps.TryGetValue("vue", out var vueVersion))

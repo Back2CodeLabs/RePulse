@@ -106,6 +106,7 @@ builder.Services.AddSingleton<IEnumerable<AzureDevOpsService>>(sp =>
     return usable.Select(src => new AzureDevOpsService(src, logger, scan.MaxConcurrentRequestsPerSource)).ToList();
 });
 
+builder.Services.AddSingleton<EolService>();
 builder.Services.AddSingleton<FrameworkCheckService>();
 builder.Services.AddSingleton<VulnerabilityService>();
 builder.Services.AddSingleton<ScanOrchestrator>();

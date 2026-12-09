@@ -75,6 +75,8 @@ public class ScheduleOptions
     public string AlertMinSeverity { get; set; } = "high";
     /// <summary>Durée de conservation de l'historique, en jours.</summary>
     public int HistoryDays { get; set; } = 365;
+    /// <summary>Durée de conservation des scans complets archivés (data/scans/*.json.gz).</summary>
+    public int SnapshotDays { get; set; } = 90;
 
     public IReadOnlyList<string> AlertEmailList => ListUtil.Split(AlertEmails, lower: true);
     public IReadOnlyList<string> AlertBranchList => ListUtil.Split(AlertBranches);

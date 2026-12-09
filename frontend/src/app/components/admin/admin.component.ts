@@ -2,7 +2,7 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
-import { RouterLink } from '@angular/router';
+import { NavComponent } from '../nav/nav.component';
 import { AuthService, apiError } from '../../services/auth.service';
 
 interface AdminUser { email: string; role: 'admin' | 'user'; origin: 'env' | 'domain' | 'store'; createdAt?: string | null; lastLogin?: string | null; }
@@ -14,14 +14,10 @@ interface AdminConfig {
 @Component({
   selector: 'app-admin',
   standalone: true,
-  imports: [DatePipe, FormsModule, RouterLink],
+  imports: [DatePipe, FormsModule, NavComponent],
   template: `
     <div class="layout">
-      <header class="header">
-        <a class="brand" routerLink="/"><span class="logo-re">Re</span><span class="logo-pulse">Pulse</span></a>
-        <span class="title">Administration</span>
-        <a class="back" routerLink="/">← Tableau de bord</a>
-      </header>
+      <app-nav />
 
       <main class="content">
         <section class="card">

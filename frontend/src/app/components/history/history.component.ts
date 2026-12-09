@@ -3,12 +3,15 @@ import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
+import { NavComponent } from '../nav/nav.component';
+import { TrendChartComponent, VULN_SERIES, FW_SERIES } from '../trend-chart/trend-chart.component';
 import { apiError } from '../../services/auth.service';
 
 interface Counts { repoCount: number; critical: number; high: number; moderate: number; low: number; outdatedFrameworks: number; }
 interface SourceSummary extends Counts { source: string; }
 interface ScanSummary extends Counts {
   scannedAt: string; trigger: 'scheduled' | 'manual';
+  eolFrameworks?: number; endingSoonFrameworks?: number; stamp?: string; archived?: boolean;
   bySource?: SourceSummary[];
 }
 interface LastRepo { id: string; name: string; project: string; webUrl: string; counts: SourceSummary; branches: string[]; }
@@ -19,17 +22,14 @@ const SEVERITIES = ['critical', 'high', 'moderate', 'low'] as const;
 @Component({
   selector: 'app-history',
   standalone: true,
-  imports: [DatePipe, RouterLink, FormsModule],
+  imports: [DatePipe, RouterLink, FormsModule, NavComponent, TrendChartComponent],
   template: `
     <div class="layout">
-      <header class="header">
-        <a class="brand" routerLink="/"><span class="logo-re">Re</span><span class="logo-pulse">Pulse</span></a>
-        <span class="title">Historique des scans (30 jours)</span>
+      <app-nav>
         @if (last()) {
-          <a class="btn-export" href="/api/history/last/export" download title="Détail exhaustif du dernier scan complet, toutes sources">⬇ Excel (dernier scan complet)</a>
+          <a class="btn-export" href="/api/history/last/export" download title="Détail exhaustif du dernier scan complet, toutes sources">⬇ Excel (dernier scan)</a>
         }
-        <a class="back" routerLink="/">← Tableau de bord</a>
-      </header>
+      </app-nav>
 
       <main class="content">
         @if (error()) {
@@ -48,29 +48,14 @@ const SEVERITIES = ['critical', 'high', 'moderate', 'low'] as const;
               }
             </div>
           }
-          <section class="card">
-            <div class="legend">
-              <span><i class="critical"></i>Critique</span><span><i class="high"></i>Élevée</span>
-              <span><i class="moderate"></i>Modérée</span><span><i class="low"></i>Faible</span>
-            </div>
-            <div class="chart">
-              @for (s of view(); track s.scannedAt) {
-                <div class="col" [title]="tooltip(s)">
-                  <div class="stack" [style.height.%]="pct(total(s))">
-                    @for (sev of severities; track sev) {
-                      @if (s[sev] > 0) { <div [class]="sev" [style.flex-grow]="s[sev]"></div> }
-                    }
-                  </div>
-                  <span class="x">{{ s.scannedAt | date:'dd/MM' }}</span>
-                </div>
-              }
-            </div>
-            <div class="axis">max : {{ max() }} vulnérabilités</div>
-          </section>
+          <div class="charts">
+            <section class="card"><h3>Failles (CVE)</h3><app-trend-chart [points]="view()" [series]="vulnSeries" [height]="180" /></section>
+            <section class="card"><h3>Obsolescence des frameworks</h3><app-trend-chart [points]="fwView()" [series]="fwSeries" [height]="180" /></section>
+          </div>
 
           <section class="card">
             <table>
-              <thead><tr><th>Date</th><th>Déclenchement</th><th>Dépôts</th><th>Critiques</th><th>Élevées</th><th>Modérées</th><th>Faibles</th><th>Frameworks obsolètes</th></tr></thead>
+              <thead><tr><th>Date</th><th>Déclenchement</th><th>Dépôts</th><th>Critiques</th><th>Élevées</th><th>Modérées</th><th>Faibles</th><th>Frameworks obsolètes</th><th>Hors support</th><th>Fin &lt; 6 mois</th><th>Export</th></tr></thead>
               <tbody>
                 @for (s of reversed(); track s.scannedAt) {
                   <tr>
@@ -82,6 +67,12 @@ const SEVERITIES = ['critical', 'high', 'moderate', 'low'] as const;
                     <td>{{ s.moderate }}</td>
                     <td>{{ s.low }}</td>
                     <td>{{ s.outdatedFrameworks }}</td>
+                    <td [class.c-critical]="(s.eolFrameworks ?? 0) > 0">{{ s.eolFrameworks ?? '—' }}</td>
+                    <td [class.c-high]="(s.endingSoonFrameworks ?? 0) > 0">{{ s.endingSoonFrameworks ?? '—' }}</td>
+                    <td>
+                      @if (s.archived) { <a class="xls" [href]="'/api/history/scans/' + s.stamp + '/export'" download>⬇ Excel</a> }
+                      @else { <span class="muted" title="Scan antérieur à l'archivage ou purgé">—</span> }
+                    </td>
                   </tr>
                 }
               </tbody>
@@ -159,6 +150,9 @@ const SEVERITIES = ['critical', 'high', 'moderate', 'low'] as const;
     .pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: #f8fafc; }
     .repo-link { color: #1e293b; font-weight: 600; text-decoration: none; }
     .repo-link:hover { color: #4f46e5; text-decoration: underline; }
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(480px, 1fr)); gap: 16px; }
+    h3 { margin: 0 0 8px; font-size: 13px; color: #334155; }
+    .xls { color: #15803d; font-weight: 600; text-decoration: none; font-size: 12px; }
     .empty { text-align: center; padding: 80px 0; color: #64748b; font-size: 15px; }
     .muted { color: #94a3b8; }
     .msg.err { background: #fee2e2; color: #b91c1c; padding: 8px 12px; border-radius: 8px; }
@@ -191,11 +185,15 @@ export class HistoryComponent implements OnInit {
     });
   });
 
+  readonly vulnSeries = VULN_SERIES;
+  readonly fwSeries = FW_SERIES;
+  fwView = computed(() => this.view().map(h => ({ ...h,
+    outdatedFrameworks: Math.max(0, (h.outdatedFrameworks ?? 0) - (h.eolFrameworks ?? 0) - (h.endingSoonFrameworks ?? 0)) })));
   reversed = computed(() => [...this.view()].reverse());
   max = computed(() => Math.max(1, ...this.view().map(s => this.total(s))));
 
   ngOnInit() {
-    this.http.get<ScanSummary[]>('/api/history?days=30').subscribe({
+    this.http.get<ScanSummary[]>('/api/history?days=90').subscribe({
       next: s => { this.scans.set(s ?? []); this.loading.set(false); },
       error: e => { this.error.set(apiError(e)); this.loading.set(false); }
     });

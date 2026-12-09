@@ -56,6 +56,20 @@ public class FrameworkCheck
     public string LatestVersion { get; set; } = "";
     public bool IsUpToDate { get; set; }
     public string Status { get; set; } = "unknown"; // "up-to-date" | "outdated" | "major-outdated" | "unknown"
+
+    // Fin de support (endoflife.date)
+    public string? CurrentCycle { get; set; }
+    /// <summary>Fin de support du cycle installé (null : pas de date annoncée).</summary>
+    public DateOnly? CurrentEol { get; set; }
+    /// <summary>true si une fin de support est annoncée (avec ou sans date).</summary>
+    public bool CurrentEolKnown { get; set; }
+    /// <summary>Fin du support actif (correctifs non sécurité), quand le produit la distingue.</summary>
+    public DateOnly? CurrentSupportEnd { get; set; }
+    public string? LatestCycle { get; set; }
+    public DateOnly? LatestEol { get; set; }
+    public bool LatestEolKnown { get; set; }
+    /// <summary>eol | ending-soon (moins de 6 mois) | supported | unknown</summary>
+    public string SupportStatus { get; set; } = "unknown";
 }
 
 public class VulnerabilityReport

@@ -1,51 +1,37 @@
 import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+
 import { RepositoryService } from '../../services/repository.service';
-import { AuthService } from '../../services/auth.service';
 import { SettingsService } from '../../services/settings.service';
 import { RepoScanResult, groupBySource } from '../../models/repository.model';
 import { RepoCardComponent } from '../repo-card/repo-card.component';
 import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
+import { NavComponent } from '../nav/nav.component';
 
 @Component({
   selector: 'app-dashboard',
   standalone: true,
-  imports: [CommonModule, DatePipe, FormsModule, RouterLink, RepoCardComponent, RepoPickerComponent],
+  imports: [CommonModule, DatePipe, FormsModule, RepoCardComponent, RepoPickerComponent, NavComponent],
   template: `
     @if (showPicker()) {
       <app-repo-picker (confirmed)="onPickerConfirmed($event)" />
     }
 
     <div class="layout">
-      <header class="header">
-        <div class="header-brand">
-          <span class="logo-re">Re</span><span class="logo-pulse">Pulse</span>
-          <span class="header-sep">|</span>
-          <span class="header-sub">Observabilité des repositories</span>
-        </div>
-        <div class="header-actions">
-          @if (lastScanAt()) {
-            <span class="scan-time" title="Mis en cache 15 min">⏱ {{ lastScanAt() | date:'HH:mm:ss' }}</span>
-          }
-          <button class="btn-icon" (click)="openPicker()" title="Modifier les repositories surveillés">⚙</button>
-          @if (repos().length > 0) {
-            <a class="btn-export" [href]="exportUrl()" download title="Détail exhaustif du scan : synthèse, vulnérabilités, frameworks, paquets, fichiers, erreurs">⬇ Excel</a>
-          }
-          <button class="btn-refresh" (click)="refresh()" [disabled]="loading()">
-            <span [class.spinning]="loading()">↻</span>
-            Actualiser
-          </button>
-          <span class="header-sep">|</span>
-          <a class="nav-link" routerLink="/history">Historique</a>
-          @if (auth.user()?.role === 'admin') {
-            <a class="nav-link" routerLink="/admin">Admin</a>
-          }
-          <span class="user-email" [title]="auth.user()?.email ?? ''">{{ auth.user()?.email }}</span>
-          <button class="btn-logout" (click)="logout()">Déconnexion</button>
-        </div>
-      </header>
+      <app-nav>
+        @if (lastScanAt()) {
+          <span class="scan-time" title="Résultats mis en cache côté serveur">⏱ {{ lastScanAt() | date:'HH:mm:ss' }}</span>
+        }
+        <button class="btn-icon" (click)="openPicker()" title="Modifier les dépôts surveillés">⚙</button>
+        @if (repos().length > 0) {
+          <a class="btn-export" [href]="exportUrl()" download title="Détail exhaustif du scan : synthèse, vulnérabilités, frameworks, paquets, fichiers, erreurs">⬇ Excel</a>
+        }
+        <button class="btn-refresh" (click)="refresh()" [disabled]="loading()">
+          <span [class.spinning]="loading()">↻</span>
+          Actualiser
+        </button>
+      </app-nav>
 
       @if (repos().length > 0) {
         <div class="stats-bar">
@@ -133,6 +119,7 @@ import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
   `,
   styles: [`
     .layout { min-height: 100vh; display: flex; flex-direction: column; background: #f1f5f9; }
+    .scan-time { color: #64748b; font-size: 12px; }
 
     /* Header */
     .header {
@@ -268,16 +255,14 @@ import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
 export class DashboardComponent implements OnInit {
   private repoService = inject(RepositoryService);
   private settings = inject(SettingsService);
-  private router = inject(Router);
-  auth = inject(AuthService);
 
   repos = signal<RepoScanResult[]>([]);
   lastScanAt = signal<string | null>(null);
   loading = signal(false);
   error = signal<string | null>(null);
   showPicker = signal(!this.settings.hasSelection());
-  searchQuery = signal('');
-  filter = signal<'all' | 'critical' | 'outdated' | 'ok'>('all');
+  searchQuery = this.repoService.view.search;
+  filter = this.repoService.view.filter;
 
   filteredRepos = computed(() => {
     let list = this.repos();
@@ -292,7 +277,7 @@ export class DashboardComponent implements OnInit {
   });
 
   groups = computed(() => groupBySource(this.filteredRepos(), r => r.sourceLabel));
-  collapsed = signal<Set<string>>(new Set());
+  collapsed = this.repoService.view.collapsed;
   toggleGroup(source: string) {
     const s = new Set(this.collapsed());
     s.has(source) ? s.delete(source) : s.add(source);
@@ -307,14 +292,23 @@ export class DashboardComponent implements OnInit {
   highCount     = computed(() => this.repos().reduce((n, r) => n + r.branches.reduce((a, b) => a + (b.vulnerabilities?.high ?? 0), 0), 0));
 
   ngOnInit() {
-    if (this.settings.hasSelection()) this.load();
+    if (!this.settings.hasSelection()) return;
+    // Retour sur l'écran : affichage immédiat des résultats déjà chargés pour la même sélection
+    const c = this.repoService.cache();
+    if (c && c.key === this.key()) this.show(c.res);
+    else this.load();
+  }
+
+  private key() { return [...this.settings.selectedIds].sort().join(','); }
+  private show(res: { repos: RepoScanResult[]; scannedAt: string }) {
+    this.repos.set(res.repos); this.lastScanAt.set(res.scannedAt);
   }
 
   load() {
     this.loading.set(true);
     this.error.set(null);
     this.repoService.getAll(this.settings.selectedIds).subscribe({
-      next: res => { this.repos.set(res.repos); this.lastScanAt.set(res.scannedAt); this.loading.set(false); },
+      next: res => { this.show(res); this.repoService.cache.set({ key: this.key(), res }); this.loading.set(false); },
       error: err => { this.error.set(err.message ?? 'Erreur de connexion'); this.loading.set(false); }
     });
   }
@@ -322,16 +316,13 @@ export class DashboardComponent implements OnInit {
   refresh() {
     this.loading.set(true);
     this.repoService.refresh(this.settings.selectedIds).subscribe({
-      next: res => { this.repos.set(res.repos); this.lastScanAt.set(res.scannedAt); this.loading.set(false); },
+      next: res => { this.show(res); this.repoService.cache.set({ key: this.key(), res }); this.loading.set(false); },
       error: () => this.loading.set(false)
     });
   }
 
   openPicker() { this.showPicker.set(true); }
 
-  logout() {
-    this.auth.logout().subscribe({ complete: () => this.router.navigateByUrl('/login'), error: () => this.router.navigateByUrl('/login') });
-  }
 
   onPickerConfirmed(ids: string[]) {
     this.showPicker.set(false);
