@@ -19,9 +19,10 @@ interface Dashboard {
     critical: number; high: number; moderate: number; low: number; reposAffected: number; reposCritical: number;
     transitive: number; fixable: number;
     topRepos: (RepoRef & { critical: number; high: number; moderate: number; low: number })[];
-    topAdvisories: { id: string; title: string; severity: string; package: string; ecosystem: string; cve: string[]; fixedIn: string; url: string; repos: number }[];
+    topAdvisories: { id: string; title: string; severity: string; package: string; ecosystem: string; cve: string[]; fixedIn: string; url: string; repos: RepoRef[] }[];
   };
   obsolescence: { eol: number; endingSoon: number; outdated: number; upToDate: number; components: Component_[] };
+  eolErrors: { product: string; error: string }[];
 }
 
 /** Accueil : état global du dernier scan complet, sécurité et obsolescence séparées, évolution dans le temps. */
@@ -92,8 +93,21 @@ interface Dashboard {
                     <td><b>{{ a.package }}</b><span class="muted eco">{{ a.ecosystem }}</span></td>
                     <td><a [href]="a.url" target="_blank" rel="noopener">{{ a.cve[0] || a.id }}</a></td>
                     <td class="fix">{{ a.fixedIn || '—' }}</td>
-                    <td class="n">{{ a.repos }}</td>
+                    <td class="n">
+                      <button class="count" (click)="toggleAdv(a.id + a.title)" [class.open]="openAdv().has(a.id + a.title)"
+                              title="Voir les dépôts concernés">{{ a.repos.length }} {{ openAdv().has(a.id + a.title) ? '▾' : '▸' }}</button>
+                    </td>
                   </tr>
+                  @if (openAdv().has(a.id + a.title)) {
+                    <tr class="sub">
+                      <td colspan="5">
+                        <span class="muted small">{{ a.title }} — dépôts concernés :</span>
+                        @for (r of a.repos; track r.id) {
+                          <a [routerLink]="['/repo', r.source, r.project, r.id]" [queryParams]="{ vuln: 1 }" [title]="r.source + ' / ' + r.project">{{ r.name }}</a>
+                        }
+                      </td>
+                    </tr>
+                  }
                 }
               </tbody>
             </table>
@@ -108,6 +122,13 @@ interface Dashboard {
               <div class="kpi old"><b>{{ x.obsolescence.outdated }}</b><span>version à monter</span></div>
               <div class="kpi ok"><b>{{ x.obsolescence.upToDate }}</b><span>à jour</span></div>
             </div>
+            @if (x.eolErrors.length) {
+              <div class="warn">
+                Dates de fin de support indisponibles : le serveur RePulse n'arrive pas à joindre <b>endoflife.date</b>
+                (proxy / pare-feu sortant ?).
+                @for (e of x.eolErrors; track e.product) { <div class="small">{{ e.product }} : {{ e.error }}</div> }
+              </div>
+            }
             <p class="facts">Un composant = un framework dans un dépôt (develop / staging / master fusionnées).</p>
             <app-trend-chart [points]="fwHistory()" [series]="fwSeries" [height]="110" />
 
@@ -126,8 +147,8 @@ interface Dashboard {
                       <span class="date" [class]="c.supportStatus">{{ eolText(c.currentEol, c.currentEolKnown, c.supportStatus) }}</span>
                       @if (c.currentSupportEnd) { <div class="muted small">support actif → {{ c.currentSupportEnd | date:'dd/MM/yyyy' }}</div> }
                     </td>
-                    <td>{{ c.latestCycle ?? c.latestVersion }} @if (c.latestVersion && c.latestVersion !== c.latestCycle) { <span class="muted small">({{ c.latestVersion }})</span> }</td>
-                    <td>{{ eolText(c.latestEol, c.latestEolKnown, 'supported') }}</td>
+                    <td>{{ c.latestCycle ?? c.latestVersion }} @if (c.latestCycle && c.latestVersion && c.latestVersion !== c.latestCycle) { <span class="muted small">({{ c.latestVersion }})</span> }</td>
+                    <td>{{ eolText(c.latestEol, c.latestEolKnown, c.latestCycle ? 'supported' : 'unknown') }}</td>
                     <td class="repos">
                       @for (r of c.repos; track r.id) {
                         <a [routerLink]="['/repo', r.source, r.project, r.id]" [queryParams]="{ tab: 'scan' }" [title]="r.source + ' · ' + (r.branches ?? []).join(', ')">{{ r.name }}</a>
@@ -169,6 +190,11 @@ interface Dashboard {
     .sev.critical { background: #be185d; } .sev.high { background: #dc2626; } .sev.moderate { background: #ea580c; } .sev.low { background: #ca8a04; }
     .fix { color: #15803d; font-size: 12px; }
     .eco { margin-left: 6px; font-size: 11px; }
+    .count { background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; border-radius: 10px; padding: 1px 8px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .count.open, .count:hover { background: #4f46e5; color: white; border-color: #4f46e5; }
+    tr.sub td { background: #f8fafc; display: table-cell; }
+    tr.sub a { margin-left: 10px; font-weight: 600; }
+    .warn { background: #fef3c7; color: #92400e; border: 1px solid #fde68a; border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-top: 10px; }
     .ver { font-weight: 700; padding: 1px 7px; border-radius: 6px; background: #f1f5f9; }
     .ver.eol { background: #fee2e2; color: #7f1d1d; } .ver.ending-soon { background: #fef3c7; color: #92400e; } .ver.supported { background: #dcfce7; color: #166534; }
     .date.eol { color: #b91c1c; font-weight: 700; } .date.ending-soon { color: #b45309; font-weight: 700; }
@@ -192,6 +218,8 @@ export class HomeComponent implements OnInit {
   history = signal<any[]>([]);
   loading = signal(true);
   error = signal('');
+  openAdv = signal<Set<string>>(new Set());
+  toggleAdv(k: string) { const s = new Set(this.openAdv()); s.has(k) ? s.delete(k) : s.add(k); this.openAdv.set(s); }
 
   /** Séries disjointes pour l'empilement : « version à monter » sans les composants déjà hors support / en fin de support. */
   fwHistory = computed(() => this.history().map(h => ({

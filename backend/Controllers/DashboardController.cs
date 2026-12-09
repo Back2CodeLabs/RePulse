@@ -11,12 +11,16 @@ namespace Repulse.Api.Controllers;
 /// </summary>
 [ApiController]
 [Route("api/dashboard")]
-public class DashboardController(FullScanService fullScan) : ControllerBase
+public class DashboardController(FullScanService fullScan, EolService eol) : ControllerBase
 {
     [HttpGet]
-    public IActionResult Get()
+    public async Task<IActionResult> Get()
     {
         if (fullScan.LastSnapshot is not { } snap) return NoContent();
+
+        // Fins de support recalculées à l'affichage (cache 12 h) : valables aussi pour les scans
+        // antérieurs à la 1.4.0, et toujours à jour même si le dernier scan date un peu.
+        await eol.EnrichAsync(snap.Repos.SelectMany(r => r.Branches).SelectMany(b => b.Frameworks));
 
         var repos = snap.Repos.Select(r =>
         {
@@ -56,9 +60,10 @@ public class DashboardController(FullScanService fullScan) : ControllerBase
                 {
                     id = g.First().V.Id, g.First().V.Title, g.First().V.Severity, package = g.First().V.Name, ecosystem = g.First().V.Ecosystem,
                     cve = g.First().V.Aliases, fixedIn = g.First().V.FixedIn, url = g.First().V.Url,
-                    repos = g.Select(x => x.Repo.Name).Distinct().Count(),
+                    repos = g.Select(x => x.Repo).DistinctBy(r => r.Id)
+                             .Select(r => new { r.Id, r.Name, r.Project, source = r.SourceLabel }).OrderBy(r => r.Name),
                 })
-                .OrderBy(a => VulnerabilityService.SeverityRank(a.Severity)).ThenByDescending(a => a.repos)
+                .OrderBy(a => VulnerabilityService.SeverityRank(a.Severity)).ThenByDescending(a => a.repos.Count())
                 .Take(15),
         };
 
@@ -97,6 +102,7 @@ public class DashboardController(FullScanService fullScan) : ControllerBase
             sources = snap.Repos.Select(r => r.SourceLabel).Distinct().OrderBy(s => s),
             security,
             obsolescence,
+            eolErrors = EolService.LastErrors.Select(e => new { product = e.Key, error = e.Value }),
         });
     }
 }

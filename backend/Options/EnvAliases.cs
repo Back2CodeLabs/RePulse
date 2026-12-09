@@ -38,6 +38,7 @@ public static class EnvAliases
         ["SCAN_SCHEDULE_HOURS"] = "Schedule:ScanHours",
         ["HISTORY_DAYS"] = "Schedule:HistoryDays",
         ["SNAPSHOT_DAYS"] = "Schedule:SnapshotDays",
+        ["EOL_API_URL"] = "Eol:ApiUrl",
         ["VULN_PROVIDER"] = "Vulnerabilities:Provider",
         ["GITHUB_TOKEN"] = "GitHub:Token",
         ["SCAN_BRANCHES"] = "Scan:Branches",

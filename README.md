@@ -135,7 +135,7 @@ Si de nouvelles vulnérabilités de sévérité ≥ `ALERT_MIN_SEVERITY` (défau
 La page d'accueil résume le **dernier scan complet** (tous les dépôts, toutes les sources, branches d'un même dépôt fusionnées) en deux volets distincts :
 
 - **Sécurité** : failles par sévérité, dépôts touchés, part transitive / corrigeable, évolution, dépôts les plus exposés, failles les plus graves et répandues (CVE, version corrective, nombre de dépôts).
-- **Obsolescence** : chaque framework (Angular, .NET, .NET Framework, Node.js via `engines.node`, React, Vue) avec la version utilisée, **sa date de fin de support**, la dernière version et **sa date de fin de support** (source [endoflife.date](https://endoflife.date)) ; composants hors support, en fin de support sous 6 mois, à monter de version, à jour.
+- **Obsolescence** : chaque framework (Angular, .NET, .NET Framework, Node.js via `engines.node`, React, Vue) avec la version utilisée, **sa date de fin de support**, la dernière version et **sa date de fin de support** (source [endoflife.date](https://endoflife.date), recalculée à chaque affichage, cache 12 h ; le serveur doit pouvoir joindre `https://endoflife.date` — sinon un bandeau l'indique — ou un miroir via `EOL_API_URL`) ; composants hors support, en fin de support sous 6 mois, à monter de version, à jour.
 
 Navigation : barre commune (Tableau de bord · Dépôts · Historique · Admin), bouton **← Retour** sur la page d'un dépôt ; l'écran Dépôts garde ses résultats, filtres et position au retour.
 
@@ -192,6 +192,7 @@ Ces trois points d'accès ne demandent pas de session ; tout le reste de l'API (
 - **Connexion** par e-mail + code, page Admin (utilisateurs, e-mail de test, scan complet).
 - **Scan planifié, historique, alertes e-mail** et **/metrics** Prometheus.
 - **OSV.dev** : npm (lockfile, transitives), NuGet (`Directory.Packages.props`), PyPI, Maven.
+- **1.4.1** : dépôts concernés par chaque faille (dépliables), fins de support calculées à l'affichage (y compris anciens scans), versions antérieures au plus vieux cycle référencé = hors support, bandeau si endoflife.date injoignable.
 - **1.4.0** : tableau de bord sécurité / obsolescence avec dates de fin de support, navigation commune et retour, scans archivés exportables, évolution par dépôt.
 - **1.3.0** : arborescence dépliable, filtre des fichiers liés à une faille, lignes surlignées, colonne Fichiers dans l'export.
 - **1.2.0** : export Excel exhaustif, regroupement par source (tableau de bord, sélection, historique), consultation des dépôts, branche `main` affichée sur les cartes, recherche du tableau de bord réactive.

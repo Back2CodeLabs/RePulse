@@ -9,10 +9,17 @@ namespace Repulse.Api.Services;
 /// Complète un FrameworkCheck avec le cycle installé, sa fin de support, le dernier cycle et sa fin de support,
 /// et un statut : eol (hors support) | ending-soon (moins de 6 mois) | supported | unknown.
 /// </summary>
-public class EolService(IHttpClientFactory httpFactory, ILogger<EolService> logger)
+public class EolService(IHttpClientFactory httpFactory, IConfiguration config, ILogger<EolService> logger)
 {
     private static readonly ConcurrentDictionary<string, (List<EolCycle> Cycles, DateTime At)> Cache = new();
     public static readonly TimeSpan SoonWindow = TimeSpan.FromDays(183);
+    private static readonly ConcurrentDictionary<string, string> Errors = new();
+
+    /// <summary>Produits dont les dates n'ont pas pu être récupérées (endoflife.date injoignable…), avec l'erreur.</summary>
+    public static IReadOnlyDictionary<string, string> LastErrors => Errors;
+
+    /// <summary>EOL_API_URL / Eol:ApiUrl : miroir interne possible si le serveur n'a pas accès à internet.</summary>
+    private string ApiUrl => (config["Eol:ApiUrl"] is { Length: > 0 } u ? u : "https://endoflife.date/api").TrimEnd('/');
 
     private static string? Product(FrameworkCheck f) => f.Name switch
     {
@@ -39,7 +46,20 @@ public class EolService(IHttpClientFactory httpFactory, ILogger<EolService> logg
             f.LatestCycle = latest.Cycle;
             f.LatestEol = latest.Eol;
             f.LatestEolKnown = latest.EolKnown;
-            if (current == null) { f.SupportStatus = "unknown"; continue; }
+            if (current == null)
+            {
+                // Plus ancien que le plus vieux cycle référencé (ex. Angular 8 alors que la liste démarre à 9) : hors support
+                var oldest = cycles[^1];
+                if (Major(f.CurrentVersion) is { } v && Major(oldest.Cycle) is { } o && v < o)
+                {
+                    f.CurrentCycle = f.CurrentVersion.Split('.')[0];
+                    f.CurrentEol = null;
+                    f.CurrentEolKnown = true;
+                    f.SupportStatus = "eol";
+                }
+                else f.SupportStatus = "unknown";
+                continue;
+            }
 
             f.CurrentCycle = current.Cycle;
             f.CurrentEol = current.Eol;
@@ -72,7 +92,7 @@ public class EolService(IHttpClientFactory httpFactory, ILogger<EolService> logg
         {
             var http = httpFactory.CreateClient("eol");
             http.Timeout = TimeSpan.FromSeconds(20);
-            using var doc = JsonDocument.Parse(await http.GetStringAsync($"https://endoflife.date/api/{product}.json"));
+            using var doc = JsonDocument.Parse(await http.GetStringAsync($"{ApiUrl}/{product}.json"));
             var list = doc.RootElement.EnumerateArray().Select(e => new EolCycle
             {
                 Cycle = e.GetProperty("cycle").ToString(),
@@ -81,14 +101,18 @@ public class EolService(IHttpClientFactory httpFactory, ILogger<EolService> logg
                 Support = DateOf(e, "support"),
             }).ToList();
             Cache[product] = (list, DateTime.UtcNow);
+            Errors.TryRemove(product, out _);
             return list;
         }
         catch (Exception ex)
         {
             logger.LogWarning("endoflife.date indisponible pour {Product} : {Error}", product, ex.Message);
+            Errors[product] = ex.InnerException?.Message is { } inner && !ex.Message.Contains(inner) ? $"{ex.Message} ({inner})" : ex.Message;
             return c.Cycles ?? [];
         }
     }
+
+    private static int? Major(string v) => int.TryParse(v.Split('.')[0], out var m) ? m : null;
 
     private static DateOnly? DateOf(JsonElement e, string prop) =>
         e.TryGetProperty(prop, out var v) && v.ValueKind == JsonValueKind.String && DateOnly.TryParse(v.GetString(), out var d) ? d : null;
