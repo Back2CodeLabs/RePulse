@@ -42,7 +42,7 @@ interface Commit { commitId: string; author: string; date: string; message: stri
           <label class="branch">
             Branche
             <select [value]="branch()" (change)="go({ branch: $any($event.target).value, path: '/', file: null })">
-              @for (b of i.branches; track b) { <option [value]="b" [selected]="b === branch()">{{ b }}</option> }
+              @for (b of i.branches; track b) { <option [value]="b" [selected]="b === branch()" [title]="b">{{ b }}</option> }
             </select>
           </label>
           <nav class="tabs">
@@ -144,7 +144,7 @@ interface Commit { commitId: string; author: string; date: string; message: stri
     </div>
   `,
   styles: [`
-    .layout { min-height: 100vh; background: #f1f5f9; display: flex; flex-direction: column; }
+    .layout { min-height: 100vh; background: #f1f5f9; display: flex; flex-direction: column; overflow-x: hidden; }
     .header { background: #0f172a; height: 56px; padding: 0 24px; display: flex; align-items: center; gap: 14px; }
     .brand { font-size: 20px; font-weight: 800; text-decoration: none; }
     .logo-re { color: #818cf8; } .logo-pulse { color: white; }
@@ -156,7 +156,7 @@ interface Commit { commitId: string; author: string; date: string; message: stri
     .tag { font-size: 11px; color: #64748b; background: #f1f5f9; padding: 2px 8px; border-radius: 8px; }
     .tag.source { color: #4f46e5; background: #eef2ff; font-weight: 700; }
     .branch { font-size: 12px; color: #64748b; display: flex; align-items: center; gap: 6px; margin-left: 12px; }
-    .branch select { padding: 4px 8px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 13px; }
+    .branch select { max-width: 280px; text-overflow: ellipsis; padding: 4px 8px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: 13px; }
     .tabs { margin-left: auto; display: flex; gap: 4px; }
     .tabs button { background: none; border: 1px solid transparent; padding: 6px 14px; border-radius: 8px; cursor: pointer; font-size: 13px; color: #475569; }
     .tabs button.active { background: #eef2ff; color: #4f46e5; border-color: #c7d2fe; font-weight: 700; }
@@ -164,11 +164,12 @@ interface Commit { commitId: string; author: string; date: string; message: stri
     .crumbs { font-size: 13px; display: flex; gap: 6px; flex-wrap: wrap; color: #94a3b8; }
     .crumbs a { color: #4f46e5; cursor: pointer; }
     .crumbs a:hover { text-decoration: underline; }
+    .split > * { min-width: 0; }
     .split { display: grid; grid-template-columns: minmax(240px, 1fr); gap: 12px; align-items: start; }
     .split.with-file, .split:has(.viewer) { grid-template-columns: minmax(220px, 320px) 1fr; }
     .card { background: white; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; overflow-x: auto; }
     .tree { max-height: calc(100vh - 190px); overflow-y: auto; display: flex; flex-direction: column; }
-    .item { padding: 5px 8px; border-radius: 6px; font-size: 13px; color: #1e293b; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .item { flex: 0 0 auto; padding: 5px 8px; border-radius: 6px; font-size: 13px; color: #1e293b; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .item:hover { background: #f8fafc; color: #4f46e5; }
     .item.sel { background: #eef2ff; color: #4f46e5; font-weight: 600; }
     .viewer { padding: 0; min-width: 0; }
