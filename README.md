@@ -109,12 +109,47 @@ Deux images (registre `myregistry.azurecr.io`, tags `:<VERSION>` et `:latest`) :
 - **Déploiement** : `docker-compose.yml` (images seules, compatible éditeur de stack Portainer). Variables : `ADO_ORG`, `ADO_PROJECT`, `ADO_PAT`, `ADO_SERVER_URL` (vide = cloud), `ADO_LABEL`, `ADO_IGNORE_SSL`, `GITHUB_TOKEN`, `SCAN_BRANCHES`, `REPULSE_PORT`, `REPULSE_VERSION`.
 - **Build local** : `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.
 - **AC interne** (Azure DevOps Server on-prem) : monter le certificat et définir `SSL_CERT_DIR=/certs:/etc/ssl/certs` plutôt que `IgnoreSslErrors`.
-- ⚠ L'application n'a pas d'authentification : ne l'exposer que sur le réseau interne ou derrière un middleware d'auth Traefik.
+- **Volume** `/app/data` (back) : utilisateurs, clés de chiffrement des sessions, historique et dernier scan complet. À conserver.
+
+## Connexion
+
+L'utilisateur saisit son adresse, clique sur « Recevoir un code », puis saisit le code à 6 chiffres reçu par e-mail (valable 10 min, usage unique, 5 essais). Session de `SESSION_HOURS` h (cookie `rp_session`, HttpOnly). Limites anti-abus : 1 code/min et 5/h par adresse, 20 demandes et 60 vérifications/h par IP ; la réponse est identique que l'adresse soit autorisée ou non.
+
+Peuvent se connecter : les `ADMIN_EMAILS`, les utilisateurs ajoutés dans la page **Admin**, et toute adresse d'un domaine de `ALLOWED_EMAIL_DOMAINS`. Retirer un utilisateur coupe sa session immédiatement. La page Admin permet aussi d'envoyer un e-mail de test (l'erreur Microsoft et un conseil s'affichent en cas d'échec) et de lancer un scan complet. La connexion Entra ID viendra remplacer ce mécanisme.
+
+**Envoi des e-mails** :
+- Microsoft 365 OAuth2 (recommandé) : `SMTP_PROVIDER=microsoft365`, `SMTP_USER`, `SMTP_FROM`, `SMTP_OAUTH_TENANT_ID`, `SMTP_OAUTH_CLIENT_ID`, `SMTP_OAUTH_CLIENT_SECRET` (permission `SMTP.SendAsApp`, principal de service Exchange, droit FullAccess sur la boîte).
+- Microsoft 365 authentification simple : `SMTP_PASSWORD` au lieu de `SMTP_OAUTH_*` (⚠ désactivée par défaut par Microsoft fin décembre 2026).
+- Autre serveur : `SMTP_PROVIDER` vide, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_STARTTLS`, `SMTP_TLS_INSECURE`.
+- Mandrill : `MAIL_TRANSPORT=mandrill`, `MANDRILL_API_KEY`, `MANDRILL_FROM_EMAIL`.
+- Développement : `DEV_SHOW_CODE=true` écrit les codes dans les logs.
+
+## Scan planifié, historique et alertes
+
+Un scan complet de tous les dépôts tourne toutes les `SCAN_SCHEDULE_HOURS` h (6 par défaut, `0` = désactivé) ; un administrateur peut aussi le lancer depuis la page Admin. Chaque scan ajoute une ligne à l'historique (page **Historique**, `GET /api/history?days=30`).
+
+Si de nouvelles vulnérabilités de sévérité ≥ `ALERT_MIN_SEVERITY` (défaut `high`) apparaissent sur les branches `ALERT_BRANCHES` (défaut `master,main`) par rapport au scan précédent, **un seul e-mail groupé** part vers `ALERT_EMAILS` (dépôt, paquet, version installée, CVE, version corrective, lien). Le premier scan sert de référence et un dépôt nouvellement apparu non plus ne déclenche pas d'alerte : pas de rafale au démarrage.
+
+## Détection des vulnérabilités
+
+Par défaut (`VULN_PROVIDER=osv`), via [OSV.dev](https://osv.dev) (agrège GitHub Advisory, npm, PyPA…), sans clé ni quota :
+
+| Écosystème | Fichiers lus |
+|---|---|
+| npm | `package-lock.json` (versions installées, **dépendances transitives comprises**), sinon `package.json` |
+| NuGet | `.csproj` + `Directory.Packages.props` (gestion centralisée des versions, le plus proche du projet) |
+| PyPI | `requirements.txt` (versions épinglées `==`) |
+| Maven | `pom.xml` (versions explicites, `${propriétés}` du pom résolues) |
+
+Les doublons entre bases (GHSA / PYSEC / CVE) sont fusionnés ; la sévérité vient de l'avis GitHub ou, à défaut, du score CVSS v3. `VULN_PROVIDER=legacy` revient à l'ancien mode (API npm + GitHub Advisory, npm et NuGet uniquement).
 
 ## Supervision
 
 - `GET /health` : liveness du backend.
 - `GET /health/sources` : interroge chaque source Azure DevOps avec son PAT ; `200` si toutes répondent, `503` sinon (PAT expiré, serveur injoignable…), avec le détail par source.
+- `GET /metrics` : format Prometheus pour Grafana (dernier scan complet) — `repulse_vulnerabilities{source,repo,branch,severity}`, `repulse_frameworks_outdated`, `repulse_branch_last_commit_timestamp_seconds`, `repulse_source_up`, `repulse_last_full_scan_timestamp_seconds`, `repulse_full_scan_running`. Protégé par `METRICS_TOKEN` (Bearer) s'il est défini.
+
+Ces trois points d'accès ne demandent pas de session ; tout le reste de l'API (`/api/...`) exige d'être connecté.
 
 ## Évolutions de ce fork (par rapport à Back2CodeLabs/RePulse)
 
@@ -124,6 +159,9 @@ Deux images (registre `myregistry.azurecr.io`, tags `:<VERSION>` et `:latest`) :
 - **Détection .NET** : `net10.0` était lu comme « .NET 1 » ; prise en charge de `net8.0-windows`, `netcoreappX.Y`, .NET Framework (`net48`…) ; URL des métadonnées .NET mise à jour (l'ancien CDN `dotnetcli.azureedge.net` est retiré).
 - **Lecture des `.csproj`** : parseur XML (attribut ou élément `Version`, `Update`, ordre quelconque des attributs).
 - **Scan** : branches configurables (ajout de `main`), cache par filtre avec sa propre date (une date globale invalidait mal les entrées), limitation des appels simultanés par source, filtres `.csproj` propres au client rendus configurables.
+- **Connexion** par e-mail + code, page Admin (utilisateurs, e-mail de test, scan complet).
+- **Scan planifié, historique, alertes e-mail** et **/metrics** Prometheus.
+- **OSV.dev** : npm (lockfile, transitives), NuGet (`Directory.Packages.props`), PyPI, Maven.
 - **Robustesse** : un `HttpClient` réutilisé par source (au lieu d'un par requête), caches thread-safe, paramètres d'URL échappés, erreurs d'authentification Azure DevOps remontées, endpoint `/health/sources`.
 
 ## Sécurité

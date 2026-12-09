@@ -1,15 +1,72 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
+using Repulse.Api.Auth;
 using Repulse.Api.Models;
 using Repulse.Api.Options;
 using Repulse.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
+// Variables « à plat » partagées avec les autres outils (SMTP_HOST, ADMIN_EMAILS…)
+builder.Configuration.AddInMemoryCollection(EnvAliases.FromEnvironment());
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddHttpClient();
 
 builder.Services.Configure<ScanOptions>(builder.Configuration.GetSection("Scan"));
 builder.Services.Configure<GitHubOptions>(builder.Configuration.GetSection("GitHub"));
+builder.Services.Configure<AuthOptions>(builder.Configuration.GetSection("Auth"));
+builder.Services.Configure<MailOptions>(builder.Configuration.GetSection("Mail"));
+builder.Services.Configure<ScheduleOptions>(builder.Configuration.GetSection("Schedule"));
+builder.Services.Configure<VulnerabilityOptions>(builder.Configuration.GetSection("Vulnerabilities"));
+builder.Services.Configure<AppOptions>(builder.Configuration.GetSection("App"));
+
+var appOptions = builder.Configuration.GetSection("App").Get<AppOptions>() ?? new AppOptions();
+var authOptions = builder.Configuration.GetSection("Auth").Get<AuthOptions>() ?? new AuthOptions();
+Directory.CreateDirectory(appOptions.DataDir);
+
+// Clés de chiffrement des cookies persistées dans le volume : une session survit au redémarrage du conteneur
+builder.Services.AddDataProtection()
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(appOptions.DataDir, "keys")))
+    .SetApplicationName("RePulse");
+
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+    .AddCookie(o =>
+    {
+        o.Cookie.Name = "rp_session";
+        o.Cookie.HttpOnly = true;
+        o.Cookie.SameSite = SameSiteMode.Lax;
+        o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest; // HTTPS derrière Traefik via X-Forwarded-Proto
+        o.ExpireTimeSpan = TimeSpan.FromHours(Math.Max(1, authOptions.SessionHours));
+        o.SlidingExpiration = false;
+        // API : 401/403 plutôt qu'une redirection vers une page de login serveur
+        o.Events.OnRedirectToLogin = ctx => { ctx.Response.StatusCode = 401; return Task.CompletedTask; };
+        o.Events.OnRedirectToAccessDenied = ctx => { ctx.Response.StatusCode = 403; return Task.CompletedTask; };
+        // Accès retiré (utilisateur supprimé, domaine retiré) = session coupée immédiatement
+        o.Events.OnValidatePrincipal = ctx =>
+        {
+            var email = ctx.Principal?.FindFirstValue(ClaimTypes.Email);
+            var store = ctx.HttpContext.RequestServices.GetRequiredService<UserStore>();
+            if (email == null || !store.MayLogin(email)) ctx.RejectPrincipal();
+            return Task.CompletedTask;
+        };
+    });
+
+builder.Services.AddAuthorization(o =>
+{
+    // Tout exige une session, sauf ce qui est explicitement [AllowAnonymous] / AllowAnonymous()
+    o.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+    o.AddPolicy("admin", p => p.RequireAuthenticatedUser().RequireAssertion(ctx =>
+    {
+        var email = ctx.User.FindFirstValue(ClaimTypes.Email);
+        var http = ctx.Resource as HttpContext;
+        var store = http?.RequestServices.GetService<UserStore>();
+        return email != null && store?.RoleOf(email) == "admin";
+    }));
+});
 
 // En Docker, le front (nginx) et l'API sont servis sur la même origine : CORS n'est utile qu'en dev (ng serve).
 builder.Services.AddCors(options =>
@@ -27,6 +84,7 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
     o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
     o.KnownIPNetworks.Clear();
     o.KnownProxies.Clear();
+    o.ForwardLimit = Math.Max(1, appOptions.ForwardLimit);
 });
 
 // Une instance AzureDevOpsService par source déclarée en configuration
@@ -51,15 +109,31 @@ builder.Services.AddSingleton<IEnumerable<AzureDevOpsService>>(sp =>
 builder.Services.AddSingleton<FrameworkCheckService>();
 builder.Services.AddSingleton<VulnerabilityService>();
 builder.Services.AddSingleton<ScanOrchestrator>();
+builder.Services.AddSingleton<UserStore>();
+builder.Services.AddSingleton<MailService>();
+builder.Services.AddSingleton<LoginCodeService>();
+builder.Services.AddSingleton<FullScanService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<FullScanService>());
 
 var app = builder.Build();
 
 app.UseForwardedHeaders();
 app.UseCors();
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapControllers();
 
+var startupLog = app.Services.GetRequiredService<ILogger<Program>>();
+var mailSvc = app.Services.GetRequiredService<MailService>();
+if (authOptions.AdminList.Count == 0)
+    startupLog.LogWarning("Aucun administrateur déclaré (ADMIN_EMAILS) : personne ne pourra gérer les utilisateurs");
+if (!mailSvc.IsConfigured && !authOptions.DevShowCode)
+    startupLog.LogWarning("Aucun transport e-mail configuré (SMTP_* ou MANDRILL_*) : les codes de connexion ne pourront pas être envoyés");
+if (mailSvc.IsMicrosoftBasic)
+    startupLog.LogWarning("Microsoft 365 en authentification simple (SMTP AUTH Basic) : Microsoft la désactive par défaut fin décembre 2026. Prévoir OAuth (SMTP_OAUTH_*)");
+
 // Liveness : le process répond.
-app.MapGet("/health", () => Results.Ok(new { status = "healthy", time = DateTime.UtcNow }));
+app.MapGet("/health", () => Results.Ok(new { status = "healthy", time = DateTime.UtcNow })).AllowAnonymous();
 
 // Readiness / supervision : chaque source Azure DevOps répond-elle avec son PAT ? (503 si l'une échoue)
 app.MapGet("/health/sources", async (IEnumerable<AzureDevOpsService> sources) =>
@@ -72,6 +146,15 @@ app.MapGet("/health/sources", async (IEnumerable<AzureDevOpsService> sources) =>
     var healthy = checks.Length > 0 && checks.All(c => c.ok);
     return Results.Json(new { status = healthy ? "healthy" : "unhealthy", sources = checks },
                         statusCode: healthy ? 200 : 503);
-});
+}).AllowAnonymous();
+
+// Prometheus / Grafana : dernier scan complet. Protégé par METRICS_TOKEN (Bearer) s'il est défini.
+app.MapGet("/metrics", (HttpContext ctx, FullScanService full, IEnumerable<AzureDevOpsService> sources) =>
+{
+    var token = appOptions.MetricsToken;
+    if (!string.IsNullOrEmpty(token) && ctx.Request.Headers.Authorization.ToString() != $"Bearer {token}")
+        return Results.Unauthorized();
+    return Results.Text(MetricsWriter.Render(full.LastSnapshot, sources, full.IsRunning), "text/plain; version=0.0.4; charset=utf-8");
+}).AllowAnonymous();
 
 app.Run();

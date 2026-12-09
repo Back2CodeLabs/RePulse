@@ -1,6 +1,6 @@
 import { Component, Input } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { VulnerabilityReport } from '../../models/repository.model';
+import { VulnerabilityReport, VulnerablePackage } from '../../models/repository.model';
 
 @Component({
   selector: 'app-vuln-badge',
@@ -32,13 +32,18 @@ import { VulnerabilityReport } from '../../models/repository.model';
                 </tr>
               </thead>
               <tbody>
-                @for (pkg of report.packages; track pkg.name + pkg.title) {
+                @for (pkg of report.packages; track $index) {
                   <tr>
                     <td><span class="badge" [class]="pkg.severity">{{ severityLabel(pkg.severity) }}</span></td>
-                    <td class="pkg-name">{{ pkg.name }}</td>
+                    <td class="pkg-name">
+                      {{ pkg.name }}
+                      @if (pkg.ecosystem) { <span class="tag eco">{{ pkg.ecosystem }}</span> }
+                      @if (pkg.direct === false) { <span class="tag trans" title="Dépendance indirecte">transitive</span> }
+                    </td>
                     <td class="mono">{{ pkg.installedVersion }}</td>
                     <td class="mono fix">{{ pkg.fixedIn || '—' }}</td>
                     <td class="title-cell">
+                      @if (cve(pkg); as id) { <span class="tag cve">{{ id }}</span> }
                       @if (pkg.url) {
                         <a [href]="pkg.url" target="_blank" rel="noopener">{{ pkg.title }}</a>
                       } @else {
@@ -88,6 +93,10 @@ import { VulnerabilityReport } from '../../models/repository.model';
     tr:hover td { background: #f8fafc; }
 
     .pkg-name { font-weight: 600; }
+    .tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 6px; font-size: 9px; font-weight: 600; }
+    .eco { background: #e0e7ff; color: #4338ca; }
+    .trans { background: #f1f5f9; color: #64748b; }
+    .cve { background: #f1f5f9; color: #334155; margin: 0 4px 0 0; font-family: monospace; }
     .mono { font-family: monospace; font-size: 11px; }
     .fix { color: #16a34a; }
     .title-cell { max-width: 280px; }
@@ -100,6 +109,10 @@ export class VulnBadgeComponent {
   open = false;
 
   toggle() { this.open = !this.open; }
+
+  cve(pkg: VulnerablePackage): string | null {
+    return pkg.aliases?.find(a => a.startsWith('CVE-')) ?? pkg.aliases?.[0] ?? null;
+  }
 
   severityLabel(s: string): string {
     return ({ critical: 'C', high: 'H', moderate: 'M', low: 'L', info: 'I' } as Record<string, string>)[s] ?? s;

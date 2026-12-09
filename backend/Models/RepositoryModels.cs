@@ -31,6 +31,10 @@ public class ScanDiagnostics
     public List<string> CsprojPaths { get; set; } = [];
     public List<string> NpmPackages { get; set; } = [];
     public List<string> NugetPackages { get; set; } = [];
+    public string? PackageLockPath { get; set; }
+    public string? PackagesPropsPath { get; set; }
+    /// <summary>Autres écosystèmes (PyPI / Maven) : "eco:nom@version".</summary>
+    public List<string> OtherPackages { get; set; } = [];
     public List<string> Errors { get; set; } = [];
 }
 
@@ -59,7 +63,15 @@ public class VulnerabilityReport
 
 public class VulnerablePackage
 {
+    /// <summary>Identifiant de l'avis (GHSA-…, PYSEC-…, n° npm).</summary>
+    public string Id { get; set; } = "";
     public string Name { get; set; } = "";
+    /// <summary>npm | NuGet | PyPI | Maven</summary>
+    public string Ecosystem { get; set; } = "";
+    /// <summary>false = dépendance transitive (connue grâce à package-lock.json).</summary>
+    public bool Direct { get; set; } = true;
+    /// <summary>Identifiants CVE associés.</summary>
+    public List<string> Aliases { get; set; } = [];
     public string InstalledVersion { get; set; } = "";
     public string Severity { get; set; } = "";
     public string Title { get; set; } = "";

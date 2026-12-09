@@ -15,6 +15,9 @@ export interface ScanDiagnostics {
   npmPackages: string[];
   nugetPackages: string[];
   errors: string[];
+  packageLockPath?: string | null;
+  packagesPropsPath?: string | null;
+  otherPackages?: string[];
 }
 
 export interface BranchScanResult {
@@ -55,6 +58,9 @@ export interface VulnerablePackage {
   title: string;
   url: string;
   fixedIn: string;
+  ecosystem?: 'npm' | 'NuGet' | 'PyPI' | 'Maven' | string;
+  direct?: boolean;
+  aliases?: string[];
 }
 
 export interface ScanResponse {

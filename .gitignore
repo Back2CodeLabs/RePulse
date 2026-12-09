@@ -9,6 +9,7 @@ appsettings.Local.json
 # ---- .NET ----
 backend/bin/
 backend/obj/
+backend/data/
 *.user
 
 # ---- Angular / Node ----

@@ -1,7 +1,9 @@
 import { Component, OnInit, inject, signal, computed } from '@angular/core';
 import { CommonModule, DatePipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
 import { RepositoryService } from '../../services/repository.service';
+import { AuthService } from '../../services/auth.service';
 import { SettingsService } from '../../services/settings.service';
 import { RepoScanResult } from '../../models/repository.model';
 import { RepoCardComponent } from '../repo-card/repo-card.component';
@@ -10,7 +12,7 @@ import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
 @Component({
   selector: 'app-dashboard',
   standalone: true,
-  imports: [CommonModule, DatePipe, FormsModule, RepoCardComponent, RepoPickerComponent],
+  imports: [CommonModule, DatePipe, FormsModule, RouterLink, RepoCardComponent, RepoPickerComponent],
   template: `
     @if (showPicker()) {
       <app-repo-picker (confirmed)="onPickerConfirmed($event)" />
@@ -32,6 +34,13 @@ import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
             <span [class.spinning]="loading()">↻</span>
             Actualiser
           </button>
+          <span class="header-sep">|</span>
+          <a class="nav-link" routerLink="/history">Historique</a>
+          @if (auth.user()?.role === 'admin') {
+            <a class="nav-link" routerLink="/admin">Admin</a>
+          }
+          <span class="user-email" [title]="auth.user()?.email ?? ''">{{ auth.user()?.email }}</span>
+          <button class="btn-logout" (click)="logout()">Déconnexion</button>
         </div>
       </header>
 
@@ -132,6 +141,11 @@ import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
       transition: all 0.15s;
     }
     .btn-icon:hover { border-color: #818cf8; color: #818cf8; }
+    .nav-link { color: #94a3b8; font-size: 13px; text-decoration: none; }
+    .nav-link:hover { color: #818cf8; }
+    .user-email { color: #64748b; font-size: 12px; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .btn-logout { background: none; border: 1px solid #334155; color: #94a3b8; padding: 6px 10px; border-radius: 8px; font-size: 12px; cursor: pointer; }
+    .btn-logout:hover { border-color: #f87171; color: #f87171; }
     .btn-refresh {
       background: #6366f1; color: white; border: none;
       padding: 7px 16px; border-radius: 8px; font-size: 13px; font-weight: 600;
@@ -217,6 +231,8 @@ import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
 export class DashboardComponent implements OnInit {
   private repoService = inject(RepositoryService);
   private settings = inject(SettingsService);
+  private router = inject(Router);
+  auth = inject(AuthService);
 
   repos = signal<RepoScanResult[]>([]);
   lastScanAt = signal<string | null>(null);
@@ -264,6 +280,10 @@ export class DashboardComponent implements OnInit {
   }
 
   openPicker() { this.showPicker.set(true); }
+
+  logout() {
+    this.auth.logout().subscribe({ complete: () => this.router.navigateByUrl('/login'), error: () => this.router.navigateByUrl('/login') });
+  }
 
   onPickerConfirmed(ids: string[]) {
     this.showPicker.set(false);

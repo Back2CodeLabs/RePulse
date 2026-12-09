@@ -114,54 +114,76 @@ public class ScanOrchestrator(
         diag.TotalFilesFound = fileList.Count;
 
         var packageJsonPath = FindFile(fileList, "package.json", exclude: ["node_modules"]);
+        var packageLockPath = packageJsonPath != null && fileList.Contains(SiblingPath(packageJsonPath, "package-lock.json"))
+            ? SiblingPath(packageJsonPath, "package-lock.json") : null;
         var csprojPaths     = FindCsprojPaths(fileList);
+        var propsPaths      = fileList.Where(f => f.EndsWith("/Directory.Packages.props", StringComparison.OrdinalIgnoreCase)).ToList();
+        var requirementsPath = FindFile(fileList, "requirements.txt", exclude: ["node_modules", "site-packages"]);
+        var pomPath         = FindFile(fileList, "pom.xml", exclude: ["node_modules"]);
 
-        diag.PackageJsonPath = packageJsonPath;
-        diag.CsprojPaths     = csprojPaths;
+        diag.PackageJsonPath   = packageJsonPath;
+        diag.PackageLockPath   = packageLockPath;
+        diag.CsprojPaths       = csprojPaths;
+        diag.PackagesPropsPath = propsPaths.Count > 0 ? string.Join(", ", propsPaths) : null;
 
-        logger.LogDebug("[{Source}] {Repo}/{Branch}: package.json={Pkg}, csprojs={Count}, totalFiles={Total}",
-            devOps.Label, repo.Name, branch, packageJsonPath ?? "none", csprojPaths.Count, fileList.Count);
+        logger.LogDebug("[{Source}] {Repo}/{Branch}: package.json={Pkg}, lock={Lock}, csprojs={Count}, totalFiles={Total}",
+            devOps.Label, repo.Name, branch, packageJsonPath ?? "none", packageLockPath ?? "none", csprojPaths.Count, fileList.Count);
 
-        var fetchTasks = new List<Task<string?>>
-        {
-            packageJsonPath != null
-                ? devOps.GetFileContentAsync(repo.Id, packageJsonPath, branch, project)
-                : Task.FromResult<string?>(null)
-        };
-        foreach (var cp in csprojPaths)
-            fetchTasks.Add(devOps.GetFileContentAsync(repo.Id, cp, branch, project));
+        Task<string?> Fetch(string? path) => path != null
+            ? devOps.GetFileContentAsync(repo.Id, path, branch, project)
+            : Task.FromResult<string?>(null);
 
-        var fetched        = await Task.WhenAll(fetchTasks);
-        var packageJson    = fetched[0];
-        var csprojContents = fetched.Skip(1).Where(c => c != null).Cast<string>().ToList();
+        var packageJsonTask  = Fetch(packageJsonPath);
+        var lockTask         = Fetch(packageLockPath);
+        var requirementsTask = Fetch(requirementsPath);
+        var pomTask          = Fetch(pomPath);
+        var csprojTasks      = csprojPaths.Select(p => Fetch(p)).ToList();
+        var propsTasks       = propsPaths.Select(p => Fetch(p)).ToList();
+        await Task.WhenAll([packageJsonTask, lockTask, requirementsTask, pomTask, .. csprojTasks, .. propsTasks]);
 
-        // Populate npm packages for diagnostics
+        var packageJson    = packageJsonTask.Result;
+        var csprojContents = csprojTasks.Select(t => t.Result).Where(c => c != null).Cast<string>().ToList();
+        var packages       = new List<PackageRef>();
+
+        // --- npm : versions installées du lockfile (transitives comprises), sinon package.json
         if (!string.IsNullOrWhiteSpace(packageJson))
         {
-            try
+            var direct = PackageParsers.NpmManifest(packageJson);
+            diag.NpmPackages.AddRange(direct.Select(p => $"{p.Name}@{p.Version}"));
+            List<PackageRef>? locked = null;
+            if (lockTask.Result is { } lockJson)
             {
-                using var doc = System.Text.Json.JsonDocument.Parse(packageJson);
-                var root = doc.RootElement;
-                foreach (var section in new[] { "dependencies", "devDependencies" })
-                {
-                    if (!root.TryGetProperty(section, out var deps)) continue;
-                    foreach (var dep in deps.EnumerateObject())
-                        diag.NpmPackages.Add($"{dep.Name}@{dep.Value.GetString()}");
-                }
+                try { locked = PackageParsers.NpmLock(lockJson, packageJson); }
+                catch (Exception ex) { diag.Errors.Add($"package-lock.json illisible : {ex.Message}"); }
             }
-            catch (Exception ex) { diag.Errors.Add($"package.json parse error: {ex.Message}"); }
+            packages.AddRange(locked is { Count: > 0 } ? locked : direct);
         }
         else if (packageJsonPath != null)
         {
             diag.Errors.Add($"package.json trouvé à {packageJsonPath} mais contenu vide ou illisible");
         }
 
-        // Populate nuget packages for diagnostics
-        foreach (var content in csprojContents)
+        // --- NuGet : PackageReference, versions centralisées (Directory.Packages.props le plus proche)
+        var centralByDir = propsPaths.Zip(propsTasks)
+            .Where(x => x.Second.Result != null)
+            .ToDictionary(x => DirOf(x.First), x => PackageParsers.CentralPackageVersions(x.Second.Result!), StringComparer.OrdinalIgnoreCase);
+        foreach (var (path, content) in csprojPaths.Zip(csprojTasks.Select(t => t.Result)))
         {
+            if (content == null) continue;
+            var central = NearestCentral(path, centralByDir);
             foreach (var (name, version) in CsprojParser.ParsePackages(content))
-                diag.NugetPackages.Add(string.IsNullOrEmpty(version) ? name : $"{name}@{version}");
+            {
+                var v = string.IsNullOrEmpty(version) && central != null && central.TryGetValue(name, out var cv) ? cv : version;
+                diag.NugetPackages.Add(string.IsNullOrEmpty(v) ? name : $"{name}@{v}");
+                if (!string.IsNullOrEmpty(v)) packages.Add(new("NuGet", name, v, true));
+                else diag.Errors.Add($"{name} : version introuvable ({path}), non vérifié");
+            }
         }
+
+        // --- PyPI / Maven
+        if (requirementsTask.Result is { } req) packages.AddRange(PackageParsers.PipRequirements(req));
+        if (pomTask.Result is { } pom) packages.AddRange(PackageParsers.MavenPom(pom));
+        diag.OtherPackages.AddRange(packages.Where(p => p.Ecosystem is "PyPI" or "Maven").Select(p => $"{p.Ecosystem}:{p.Name}@{p.Version}"));
 
         List<FrameworkCheck> frameworks;
         VulnerabilityReport vulns;
@@ -170,7 +192,7 @@ public class ScanOrchestrator(
 
         try
         {
-            vulns = await vulnService.CheckVulnerabilitiesAsync(packageJson, csprojContents);
+            vulns = await vulnService.CheckVulnerabilitiesAsync(packages);
             diag.Errors.AddRange(vulns.Errors);
         }
         catch (Exception ex) { diag.Errors.Add($"Vulnerability check error: {ex.Message}"); vulns = new(); }
@@ -187,6 +209,18 @@ public class ScanOrchestrator(
             Vulnerabilities    = vulns,
             Diagnostics        = diag
         };
+    }
+
+    private static string SiblingPath(string path, string fileName) => DirOf(path) + "/" + fileName;
+    private static string DirOf(string path) => path[..Math.Max(0, path.LastIndexOf('/'))];
+
+    private static Dictionary<string, string>? NearestCentral(string csprojPath, Dictionary<string, Dictionary<string, string>> byDir)
+    {
+        for (var dir = DirOf(csprojPath); ; dir = DirOf(dir))
+        {
+            if (byDir.TryGetValue(dir, out var c)) return c;
+            if (dir.Length == 0) return null;
+        }
     }
 
     private static string? FindFile(List<string> files, string fileName, string[]? exclude = null)

@@ -7,6 +7,12 @@
 #   GITHUB_TOKEN           optionnel, relève le quota de l'API GitHub Advisory (60 → 5 000 req/h)
 #   SCAN_BRANCHES          défaut : develop,staging,master,main
 #   REPULSE_PORT           port publié sur l'hôte (défaut : 8080)
+#   Connexion : ADMIN_EMAILS (requis), ALLOWED_EMAIL_DOMAINS, SESSION_HOURS
+#   E-mail (codes + alertes) :
+#     SMTP_PROVIDER=microsoft365, SMTP_USER, SMTP_FROM + SMTP_OAUTH_TENANT_ID / _CLIENT_ID / _CLIENT_SECRET (recommandé)
+#     ou SMTP_PASSWORD (auth simple), ou SMTP_HOST/SMTP_PORT pour un autre serveur, ou MAIL_TRANSPORT=mandrill + MANDRILL_*
+#   Scan planifié / alertes : SCAN_SCHEDULE_HOURS (6), ALERT_EMAILS, ALERT_BRANCHES (master,main), ALERT_MIN_SEVERITY (high)
+#   METRICS_TOKEN          jeton Bearer exigé sur /metrics (vide = ouvert)
 
 services:
   repulse-back:
@@ -23,6 +29,31 @@ services:
       GitHub__Token: ${GITHUB_TOKEN:-}
       Scan__Branches: ${SCAN_BRANCHES:-develop,staging,master,main}
       Scan__CacheMinutes: ${SCAN_CACHE_MINUTES:-15}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:?ADMIN_EMAILS requis}
+      ALLOWED_EMAIL_DOMAINS: ${ALLOWED_EMAIL_DOMAINS:-}
+      SESSION_HOURS: ${SESSION_HOURS:-12}
+      MAIL_TRANSPORT: ${MAIL_TRANSPORT:-smtp}
+      SMTP_PROVIDER: ${SMTP_PROVIDER:-microsoft365}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_OAUTH_TENANT_ID: ${SMTP_OAUTH_TENANT_ID:-}
+      SMTP_OAUTH_CLIENT_ID: ${SMTP_OAUTH_CLIENT_ID:-}
+      SMTP_OAUTH_CLIENT_SECRET: ${SMTP_OAUTH_CLIENT_SECRET:-}
+      MANDRILL_API_KEY: ${MANDRILL_API_KEY:-}
+      MANDRILL_FROM_EMAIL: ${MANDRILL_FROM_EMAIL:-}
+      SCAN_SCHEDULE_HOURS: ${SCAN_SCHEDULE_HOURS:-6}
+      ALERT_EMAILS: ${ALERT_EMAILS:-}
+      ALERT_BRANCHES: ${ALERT_BRANCHES:-master,main}
+      ALERT_MIN_SEVERITY: ${ALERT_MIN_SEVERITY:-high}
+      VULN_PROVIDER: ${VULN_PROVIDER:-osv}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      # 1 = nginx seul devant l'API ; 2 = Traefik + nginx (IP réelle du client pour la limitation des codes)
+      FORWARD_LIMIT: ${FORWARD_LIMIT:-1}
+    volumes:
+      - repulse-data:/app/data   # utilisateurs, clés de session, historique des scans
     # Serveur on-prem avec certificat d'une AC interne : monter le .crt et pointer SSL_CERT_DIR dessus
     # (préférable à IgnoreSslErrors). Exemple :
     #   volumes: [ "/chemin/ac-interne:/certs:ro" ]
@@ -45,7 +76,10 @@ services:
     #   - traefik.http.routers.repulse.entrypoints=websecure
     #   - traefik.http.routers.repulse.tls=true
     #   - traefik.http.services.repulse.loadbalancer.server.port=8080
-    #   - traefik.http.routers.repulse.middlewares=repulse-auth   # ⚠ l'app n'a pas d'authentification
+    #   (et FORWARD_LIMIT=2 côté repulse-back)
 
 networks:
   repulse: {}
+
+volumes:
+  repulse-data: {}

@@ -24,6 +24,12 @@ server {
         proxy_send_timeout 600s;
     }
 
+    location /metrics {
+        proxy_pass ${BACKEND_URL};
+        proxy_set_header Host $host;
+        proxy_set_header Authorization $http_authorization;
+    }
+
     location /health {
         proxy_pass ${BACKEND_URL};
         proxy_set_header Host $host;
