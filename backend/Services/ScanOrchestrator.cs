@@ -184,6 +184,10 @@ public class ScanOrchestrator(
         if (requirementsTask.Result is { } req) packages.AddRange(PackageParsers.PipRequirements(req));
         if (pomTask.Result is { } pom) packages.AddRange(PackageParsers.MavenPom(pom));
         diag.OtherPackages.AddRange(packages.Where(p => p.Ecosystem is "PyPI" or "Maven").Select(p => $"{p.Ecosystem}:{p.Name}@{p.Version}"));
+        diag.Packages = [.. packages
+            .Select(p => new PackageEntry { Ecosystem = p.Ecosystem, Name = p.Name, Version = p.Version, Direct = p.Direct })
+            .DistinctBy(p => $"{p.Ecosystem}|{p.Name}|{p.Version}")
+            .OrderBy(p => p.Ecosystem).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase)];
 
         List<FrameworkCheck> frameworks;
         VulnerabilityReport vulns;

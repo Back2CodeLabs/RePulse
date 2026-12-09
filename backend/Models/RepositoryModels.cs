@@ -35,7 +35,17 @@ public class ScanDiagnostics
     public string? PackagesPropsPath { get; set; }
     /// <summary>Autres écosystèmes (PyPI / Maven) : "eco:nom@version".</summary>
     public List<string> OtherPackages { get; set; } = [];
+    /// <summary>Liste exhaustive des paquets analysés (transitifs compris). Exclue des réponses du tableau de bord, servie par l'export Excel.</summary>
+    public List<PackageEntry> Packages { get; set; } = [];
     public List<string> Errors { get; set; } = [];
+}
+
+public class PackageEntry
+{
+    public string Ecosystem { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Version { get; set; } = "";
+    public bool Direct { get; set; } = true;
 }
 
 public class FrameworkCheck

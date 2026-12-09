@@ -2,24 +2,32 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { RouterLink } from '@angular/router';
+import { FormsModule } from '@angular/forms';
 import { apiError } from '../../services/auth.service';
 
-interface ScanSummary {
-  scannedAt: string; trigger: 'scheduled' | 'manual'; repoCount: number;
-  critical: number; high: number; moderate: number; low: number; outdatedFrameworks: number;
+interface Counts { repoCount: number; critical: number; high: number; moderate: number; low: number; outdatedFrameworks: number; }
+interface SourceSummary extends Counts { source: string; }
+interface ScanSummary extends Counts {
+  scannedAt: string; trigger: 'scheduled' | 'manual';
+  bySource?: SourceSummary[];
 }
+interface LastRepo { id: string; name: string; project: string; webUrl: string; counts: SourceSummary; branches: string[]; }
+interface LastScan { scannedAt: string; sources: { summary: SourceSummary; repos: LastRepo[] }[]; }
 
 const SEVERITIES = ['critical', 'high', 'moderate', 'low'] as const;
 
 @Component({
   selector: 'app-history',
   standalone: true,
-  imports: [DatePipe, RouterLink],
+  imports: [DatePipe, RouterLink, FormsModule],
   template: `
     <div class="layout">
       <header class="header">
         <a class="brand" routerLink="/"><span class="logo-re">Re</span><span class="logo-pulse">Pulse</span></a>
         <span class="title">Historique des scans (30 jours)</span>
+        @if (last()) {
+          <a class="btn-export" href="/api/history/last/export" download title="Détail exhaustif du dernier scan complet, toutes sources">⬇ Excel (dernier scan complet)</a>
+        }
         <a class="back" routerLink="/">← Tableau de bord</a>
       </header>
 
@@ -31,13 +39,22 @@ const SEVERITIES = ['critical', 'high', 'moderate', 'low'] as const;
         } @else if (scans().length === 0) {
           <div class="empty">Aucun scan planifié enregistré pour l'instant.</div>
         } @else {
+          @if (sourceNames().length > 1) {
+            <div class="source-filter">
+              <span>Source :</span>
+              <button [class.active]="source() === ''" (click)="source.set('')">Toutes</button>
+              @for (n of sourceNames(); track n) {
+                <button [class.active]="source() === n" (click)="source.set(n)">{{ n }}</button>
+              }
+            </div>
+          }
           <section class="card">
             <div class="legend">
               <span><i class="critical"></i>Critique</span><span><i class="high"></i>Élevée</span>
               <span><i class="moderate"></i>Modérée</span><span><i class="low"></i>Faible</span>
             </div>
             <div class="chart">
-              @for (s of scans(); track s.scannedAt) {
+              @for (s of view(); track s.scannedAt) {
                 <div class="col" [title]="tooltip(s)">
                   <div class="stack" [style.height.%]="pct(total(s))">
                     @for (sev of severities; track sev) {
@@ -71,6 +88,39 @@ const SEVERITIES = ['critical', 'high', 'moderate', 'low'] as const;
             </table>
           </section>
         }
+
+        @if (last(); as l) {
+          <h2 class="section-title">Dernier scan complet — {{ l.scannedAt | date:'dd/MM/yyyy HH:mm' }}</h2>
+          @for (g of l.sources; track g.summary.source) {
+            @if (!source() || source() === g.summary.source) {
+              <section class="card">
+                <div class="group-head">
+                  <span class="group-name">{{ g.summary.source }}</span>
+                  <span class="muted">{{ g.summary.repoCount }} dépôt(s)</span>
+                  @if (g.summary.critical) { <span class="pill c-critical">{{ g.summary.critical }} critique(s)</span> }
+                  @if (g.summary.high) { <span class="pill c-high">{{ g.summary.high }} élevée(s)</span> }
+                </div>
+                <table>
+                  <thead><tr><th>Dépôt</th><th>Projet</th><th>Branches</th><th>Critiques</th><th>Élevées</th><th>Modérées</th><th>Faibles</th><th>Frameworks obsolètes</th></tr></thead>
+                  <tbody>
+                    @for (r of g.repos; track r.id) {
+                      <tr>
+                        <td><a class="repo-link" [routerLink]="['/repo', g.summary.source, r.project, r.id]">{{ r.name }}</a></td>
+                        <td>{{ r.project }}</td>
+                        <td class="muted">{{ r.branches.join(', ') || '—' }}</td>
+                        <td [class.c-critical]="r.counts.critical > 0">{{ r.counts.critical }}</td>
+                        <td [class.c-high]="r.counts.high > 0">{{ r.counts.high }}</td>
+                        <td>{{ r.counts.moderate }}</td>
+                        <td>{{ r.counts.low }}</td>
+                        <td>{{ r.counts.outdatedFrameworks }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </section>
+            }
+          }
+        }
       </main>
     </div>
   `,
@@ -98,6 +148,17 @@ const SEVERITIES = ['critical', 'high', 'moderate', 'low'] as const;
     th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid #f1f5f9; }
     th { font-size: 10px; text-transform: uppercase; color: #475569; background: #f8fafc; }
     .c-critical { color: #be185d; font-weight: 700; } .c-high { color: #b91c1c; font-weight: 700; }
+    .btn-export { color: #e2e8f0; border: 1px solid #334155; padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600; text-decoration: none; }
+    .btn-export:hover { border-color: #22c55e; color: #4ade80; }
+    .source-filter { display: flex; gap: 6px; align-items: center; font-size: 13px; color: #475569; }
+    .source-filter button { padding: 5px 12px; border-radius: 14px; border: 1px solid #e2e8f0; background: white; cursor: pointer; font-size: 13px; }
+    .source-filter button.active { background: #6366f1; border-color: #6366f1; color: white; }
+    .section-title { font-size: 15px; color: #334155; margin: 8px 0 0; }
+    .group-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+    .group-name { font-size: 15px; font-weight: 800; color: #4f46e5; }
+    .pill { font-size: 11px; padding: 2px 8px; border-radius: 10px; background: #f8fafc; }
+    .repo-link { color: #1e293b; font-weight: 600; text-decoration: none; }
+    .repo-link:hover { color: #4f46e5; text-decoration: underline; }
     .empty { text-align: center; padding: 80px 0; color: #64748b; font-size: 15px; }
     .muted { color: #94a3b8; }
     .msg.err { background: #fee2e2; color: #b91c1c; padding: 8px 12px; border-radius: 8px; }
@@ -111,14 +172,34 @@ export class HistoryComponent implements OnInit {
   loading = signal(true);
   error = signal('');
 
-  reversed = computed(() => [...this.scans()].reverse());
-  max = computed(() => Math.max(1, ...this.scans().map(s => this.total(s))));
+  last = signal<LastScan | null>(null);
+  /** Filtre de source ('' = toutes). */
+  source = signal('');
+  sourceNames = computed(() => {
+    const names = new Set<string>();
+    this.scans().forEach(s => s.bySource?.forEach(b => names.add(b.source)));
+    this.last()?.sources.forEach(g => names.add(g.summary.source));
+    return [...names].sort();
+  });
+  /** Scans vus à travers le filtre : décompte de la source choisie (scans antérieurs sans détail par source ignorés). */
+  view = computed<ScanSummary[]>(() => {
+    const src = this.source();
+    if (!src) return this.scans();
+    return this.scans().flatMap(s => {
+      const b = s.bySource?.find(x => x.source === src);
+      return b ? [{ ...s, ...b }] : [];
+    });
+  });
+
+  reversed = computed(() => [...this.view()].reverse());
+  max = computed(() => Math.max(1, ...this.view().map(s => this.total(s))));
 
   ngOnInit() {
     this.http.get<ScanSummary[]>('/api/history?days=30').subscribe({
       next: s => { this.scans.set(s ?? []); this.loading.set(false); },
       error: e => { this.error.set(apiError(e)); this.loading.set(false); }
     });
+    this.http.get<LastScan | null>('/api/history/last').subscribe({ next: l => this.last.set(l ?? null), error: () => {} });
   }
 
   total(s: ScanSummary) { return s.critical + s.high + s.moderate + s.low; }

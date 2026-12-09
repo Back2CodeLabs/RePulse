@@ -1,6 +1,7 @@
 import { Component, Input } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RepoScanResult } from '../../models/repository.model';
+import { RepoScanResult, repoLink } from '../../models/repository.model';
+import { RouterLink } from '@angular/router';
 import { BranchPanelComponent } from '../branch-panel/branch-panel.component';
 
 const EMPTY_BRANCH = (name: string) => ({
@@ -12,13 +13,13 @@ const EMPTY_BRANCH = (name: string) => ({
 @Component({
   selector: 'app-repo-card',
   standalone: true,
-  imports: [CommonModule, BranchPanelComponent],
+  imports: [CommonModule, BranchPanelComponent, RouterLink],
   template: `
     <div class="card" [class.card-critical]="status === 'critical'" [class.card-warn]="status === 'warning'">
       <div class="card-head">
         <div class="card-title">
           <span class="status-dot dot-{{ status }}" [title]="statusLabel"></span>
-          <span class="name">{{ repo.name }}</span>
+          <a class="name" [routerLink]="link" title="Consulter le dépôt dans RePulse">{{ repo.name }}</a>
           @if (repo.project) {
             <span class="project-tag">{{ repo.project }}</span>
           }
@@ -26,7 +27,10 @@ const EMPTY_BRANCH = (name: string) => ({
             <span class="source-tag">{{ repo.sourceLabel }}</span>
           }
         </div>
-        <a [href]="repo.webUrl" target="_blank" class="ext-link" title="Ouvrir dans Azure DevOps">↗</a>
+        <span class="head-links">
+          <a [routerLink]="link" class="ext-link" title="Consulter le dépôt dans RePulse">📂</a>
+          <a [href]="repo.webUrl" target="_blank" rel="noopener" class="ext-link" title="Ouvrir dans Azure DevOps">↗</a>
+        </span>
       </div>
 
       <div class="branches">
@@ -65,6 +69,9 @@ const EMPTY_BRANCH = (name: string) => ({
       font-weight: 700; font-size: 14px; color: #1e293b;
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
+    a.name { text-decoration: none; }
+    a.name:hover { color: #4f46e5; text-decoration: underline; }
+    .head-links { display: flex; gap: 2px; flex-shrink: 0; }
     .project-tag {
       font-size: 11px; color: #94a3b8;
       background: #f1f5f9; padding: 2px 8px; border-radius: 8px;
@@ -92,10 +99,15 @@ const EMPTY_BRANCH = (name: string) => ({
 export class RepoCardComponent {
   @Input({ required: true }) repo!: RepoScanResult;
 
+  get link() { return repoLink(this.repo); }
+
+  /** develop, staging, puis master OU main (celle qui existe), puis les autres branches scannées (SCAN_BRANCHES). */
   get orderedBranches() {
-    return ['develop', 'staging', 'master'].map(
-      n => this.repo.branches.find(b => b.name === n) ?? EMPTY_BRANCH(n)
-    );
+    const find = (n: string) => this.repo.branches.find(b => b.name === n);
+    const prod = find('main')?.exists && !find('master')?.exists ? 'main' : 'master';
+    const names = ['develop', 'staging', prod];
+    const extra = this.repo.branches.filter(b => b.exists && !names.includes(b.name) && b.name !== 'master' && b.name !== 'main');
+    return [...names.map(n => find(n) ?? EMPTY_BRANCH(n)), ...extra];
   }
 
   get status(): 'ok' | 'warning' | 'critical' | 'unknown' {

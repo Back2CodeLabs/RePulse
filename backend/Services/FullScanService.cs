@@ -18,6 +18,19 @@ public class HistoryEntry
     public int OutdatedFrameworks { get; set; }
     public double DurationSeconds { get; set; }
     public int NewAlerts { get; set; }
+    /// <summary>Même décompte, par source (vide pour les scans antérieurs à la 1.2.0).</summary>
+    public List<SourceSummary> BySource { get; set; } = [];
+}
+
+public class SourceSummary
+{
+    public string Source { get; set; } = "";
+    public int RepoCount { get; set; }
+    public int Critical { get; set; }
+    public int High { get; set; }
+    public int Moderate { get; set; }
+    public int Low { get; set; }
+    public int OutdatedFrameworks { get; set; }
 }
 
 public class FullScanSnapshot
@@ -145,11 +158,43 @@ public class FullScanService(
         File.Move(tmp, path, overwrite: true);
     }
 
+    private static SourceSummary Count(string source, IReadOnlyCollection<RepoScanResult> repos)
+    {
+        var branches = repos.SelectMany(r => r.Branches).Where(b => b.Exists).ToList();
+        return new SourceSummary
+        {
+            Source = source,
+            RepoCount = repos.Count,
+            Critical = branches.Sum(b => b.Vulnerabilities.Critical),
+            High = branches.Sum(b => b.Vulnerabilities.High),
+            Moderate = branches.Sum(b => b.Vulnerabilities.Moderate),
+            Low = branches.Sum(b => b.Vulnerabilities.Low),
+            OutdatedFrameworks = branches.Sum(b => b.Frameworks.Count(f => f.Status is "outdated" or "major-outdated")),
+        };
+    }
+
+    /// <summary>Dernier scan complet, résumé dépôt par dépôt (pour l'écran Historique).</summary>
+    public object? LastScanSummary() => LastSnapshot is not { } snap ? null : new
+    {
+        snap.ScannedAt,
+        sources = snap.Repos.GroupBy(r => r.SourceLabel).OrderBy(g => g.Key).Select(g => new
+        {
+            summary = Count(g.Key, [.. g]),
+            repos = g.OrderBy(r => r.Project).ThenBy(r => r.Name).Select(r => new
+            {
+                r.Id, r.Name, r.Project, r.WebUrl,
+                counts = Count(g.Key, [r]),
+                branches = r.Branches.Where(b => b.Exists).Select(b => b.Name),
+            }),
+        }),
+    };
+
     private static HistoryEntry Summarize(FullScanSnapshot s, string trigger, TimeSpan duration, int newAlerts)
     {
         var branches = s.Repos.SelectMany(r => r.Branches).Where(b => b.Exists).ToList();
         return new HistoryEntry
         {
+            BySource = [.. s.Repos.GroupBy(r => r.SourceLabel).OrderBy(g => g.Key).Select(g => Count(g.Key, [.. g]))],
             ScannedAt = s.ScannedAt,
             Trigger = trigger,
             RepoCount = s.Repos.Count,

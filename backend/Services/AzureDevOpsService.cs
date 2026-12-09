@@ -171,6 +171,70 @@ public class AzureDevOpsService : IDisposable
         }
     }
 
+    // ---------- Consultation du dépôt (lecture seule) ----------
+
+    private string RepoApi(string repoId, string project) =>
+        $"{ProjectPath(project)}/_apis/git/repositories/{Uri.EscapeDataString(repoId)}";
+
+    private static string Version(string branch) =>
+        $"versionDescriptor.version={Uri.EscapeDataString(branch)}&versionDescriptor.versionType=branch";
+
+    public async Task<AzureRepoDetails?> GetRepositoryAsync(string repoId, string project)
+    {
+        using var response = await GetAsync($"{RepoApi(repoId, project)}?api-version=6.0");
+        if (!response.IsSuccessStatusCode) return null;
+        return JsonSerializer.Deserialize<AzureRepoDetails>(await response.Content.ReadAsStringAsync(), JsonOptions);
+    }
+
+    public async Task<List<string>> GetBranchesAsync(string repoId, string project)
+    {
+        using var response = await GetAsync($"{RepoApi(repoId, project)}/refs?filter=heads/&api-version=6.0");
+        if (!response.IsSuccessStatusCode) return [];
+        var result = JsonSerializer.Deserialize<AzureRefListResponse>(await response.Content.ReadAsStringAsync(), JsonOptions);
+        return result?.Value.Select(r => r.Name.Replace("refs/heads/", "")).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList() ?? [];
+    }
+
+    /// <summary>Contenu d'un dossier (un niveau). null si la branche ou le chemin n'existe pas.</summary>
+    public async Task<List<AzureTreeItem>?> GetFolderAsync(string repoId, string project, string branch, string path)
+    {
+        var url = $"{RepoApi(repoId, project)}/items?scopePath={Uri.EscapeDataString(path)}&recursionLevel=OneLevel&{Version(branch)}&api-version=6.0";
+        using var response = await GetAsync(url);
+        if (!response.IsSuccessStatusCode) return null;
+        var result = JsonSerializer.Deserialize<AzureTreeListResponse>(await response.Content.ReadAsStringAsync(), JsonOptions);
+        return result?.Value ?? [];
+    }
+
+    /// <summary>Octets bruts d'un fichier, tronqués à maxBytes. null si introuvable.</summary>
+    public async Task<(byte[] Bytes, long Size)?> GetFileBytesAsync(string repoId, string project, string branch, string path, int maxBytes)
+    {
+        var url = $"{RepoApi(repoId, project)}/items?path={Uri.EscapeDataString(path)}&{Version(branch)}&$format=octetStream&api-version=6.0";
+        await _throttle.WaitAsync();
+        try
+        {
+            using var response = await _client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+            if (!response.IsSuccessStatusCode) return null;
+            var size = response.Content.Headers.ContentLength ?? -1;
+            await using var stream = await response.Content.ReadAsStreamAsync();
+            var buffer = new byte[maxBytes + 1];
+            var read = 0;
+            int n;
+            while (read < buffer.Length && (n = await stream.ReadAsync(buffer.AsMemory(read))) > 0) read += n;
+            return (buffer[..read], size >= 0 ? size : read);
+        }
+        finally { _throttle.Release(); }
+    }
+
+    public async Task<List<AzureCommit>> GetCommitsAsync(string repoId, string project, string branch, string? path, int top)
+    {
+        var url = $"{RepoApi(repoId, project)}/commits?searchCriteria.itemVersion.version={Uri.EscapeDataString(branch)}&searchCriteria.itemVersion.versionType=branch&searchCriteria.$top={top}"
+                + (string.IsNullOrEmpty(path) || path == "/" ? "" : $"&searchCriteria.itemPath={Uri.EscapeDataString(path)}")
+                + "&api-version=6.0";
+        using var response = await GetAsync(url);
+        if (!response.IsSuccessStatusCode) return [];
+        var result = JsonSerializer.Deserialize<AzureCommitListResponse>(await response.Content.ReadAsStringAsync(), JsonOptions);
+        return result?.Value ?? [];
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -182,6 +246,24 @@ public class AzureRefListResponse { public List<AzureBranchRef> Value { get; set
 public class AzureCommitListResponse { public List<AzureCommit> Value { get; set; } = []; }
 public class AzureItemListResponse { public List<AzureItem> Value { get; set; } = []; }
 public class AzureItem { public string Path { get; set; } = ""; public bool IsFolder { get; set; } }
+public class AzureTreeListResponse { public List<AzureTreeItem> Value { get; set; } = []; }
+public class AzureTreeItem
+{
+    public string Path { get; set; } = "";
+    public bool IsFolder { get; set; }
+    public string GitObjectType { get; set; } = "";
+    public string CommitId { get; set; } = "";
+}
+
+public class AzureRepoDetails
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string DefaultBranch { get; set; } = "";
+    public string WebUrl { get; set; } = "";
+    public long Size { get; set; }
+    public AzureRepoProject? Project { get; set; }
+}
 
 public class AzureRepo
 {

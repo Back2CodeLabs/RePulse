@@ -5,7 +5,7 @@ import { Router, RouterLink } from '@angular/router';
 import { RepositoryService } from '../../services/repository.service';
 import { AuthService } from '../../services/auth.service';
 import { SettingsService } from '../../services/settings.service';
-import { RepoScanResult } from '../../models/repository.model';
+import { RepoScanResult, groupBySource } from '../../models/repository.model';
 import { RepoCardComponent } from '../repo-card/repo-card.component';
 import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
 
@@ -30,6 +30,9 @@ import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
             <span class="scan-time" title="Mis en cache 15 min">⏱ {{ lastScanAt() | date:'HH:mm:ss' }}</span>
           }
           <button class="btn-icon" (click)="openPicker()" title="Modifier les repositories surveillés">⚙</button>
+          @if (repos().length > 0) {
+            <a class="btn-export" [href]="exportUrl()" download title="Détail exhaustif du scan : synthèse, vulnérabilités, frameworks, paquets, fichiers, erreurs">⬇ Excel</a>
+          }
           <button class="btn-refresh" (click)="refresh()" [disabled]="loading()">
             <span [class.spinning]="loading()">↻</span>
             Actualiser
@@ -71,10 +74,10 @@ import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
       <div class="toolbar">
         <div class="search-wrap">
           <span class="search-icon">🔍</span>
-          <input class="search" type="text" [(ngModel)]="searchQuery"
+          <input class="search" type="text" [ngModel]="searchQuery()" (ngModelChange)="searchQuery.set($event)"
             placeholder="Rechercher un repository…" />
-          @if (searchQuery) {
-            <button class="clear-btn" (click)="searchQuery = ''">✕</button>
+          @if (searchQuery()) {
+            <button class="clear-btn" (click)="searchQuery.set('')">✕</button>
           }
         </div>
         <div class="filters">
@@ -103,14 +106,27 @@ import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
           <div class="state-center">
             <span style="font-size:48px">🔍</span>
             <p class="state-title">Aucun résultat</p>
-            <p class="state-sub">Aucun repository ne correspond à « {{ searchQuery }} »</p>
+            <p class="state-sub">Aucun repository ne correspond à « {{ searchQuery() }} »</p>
           </div>
         } @else {
-          <div class="grid">
-            @for (repo of filteredRepos(); track repo.id) {
-              <app-repo-card [repo]="repo" />
-            }
-          </div>
+          @for (g of groups(); track g.source) {
+            <section class="source-group">
+              <button class="source-head" (click)="toggleGroup(g.source)">
+                <span class="chev" [class.open]="!collapsed().has(g.source)">▸</span>
+                <span class="source-name">{{ g.source }}</span>
+                <span class="source-count">{{ g.items.length }} dépôt(s)</span>
+                @if (groupCritical(g.items) > 0) { <span class="pill pill-crit">{{ groupCritical(g.items) }} critique(s)</span> }
+                @if (groupHigh(g.items) > 0) { <span class="pill pill-high">{{ groupHigh(g.items) }} élevée(s)</span> }
+              </button>
+              @if (!collapsed().has(g.source)) {
+                <div class="grid">
+                  @for (repo of g.items; track repo.id) {
+                    <app-repo-card [repo]="repo" />
+                  }
+                </div>
+              }
+            </section>
+          }
         }
       </main>
     </div>
@@ -156,6 +172,27 @@ import { RepoPickerComponent } from '../repo-picker/repo-picker.component';
     .btn-refresh:disabled { opacity: 0.6; cursor: default; }
     .spinning { display: inline-block; animation: spin 0.6s linear infinite; }
     @keyframes spin { to { transform: rotate(360deg); } }
+
+    .btn-export {
+      color: #e2e8f0; border: 1px solid #334155; padding: 6px 12px; border-radius: 8px;
+      font-size: 13px; font-weight: 600; text-decoration: none;
+    }
+    .btn-export:hover { border-color: #22c55e; color: #4ade80; }
+
+    /* Groupes par source */
+    .source-group + .source-group { margin-top: 18px; }
+    .source-head {
+      display: flex; align-items: center; gap: 10px; width: 100%;
+      background: none; border: none; border-bottom: 2px solid #e2e8f0;
+      padding: 6px 2px 8px; margin-bottom: 12px; cursor: pointer; text-align: left;
+    }
+    .chev { color: #94a3b8; transition: transform 0.15s; display: inline-block; }
+    .chev.open { transform: rotate(90deg); }
+    .source-name { font-size: 15px; font-weight: 800; color: #4f46e5; }
+    .source-count { font-size: 12px; color: #64748b; }
+    .pill { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; }
+    .pill-crit { background: #fce7f3; color: #be185d; }
+    .pill-high { background: #fee2e2; color: #b91c1c; }
 
     /* Stats bar */
     .stats-bar {
@@ -239,12 +276,12 @@ export class DashboardComponent implements OnInit {
   loading = signal(false);
   error = signal<string | null>(null);
   showPicker = signal(!this.settings.hasSelection());
-  searchQuery = '';
+  searchQuery = signal('');
   filter = signal<'all' | 'critical' | 'outdated' | 'ok'>('all');
 
   filteredRepos = computed(() => {
     let list = this.repos();
-    const q = this.searchQuery.toLowerCase().trim();
+    const q = this.searchQuery().toLowerCase().trim();
     if (q) list = list.filter(r => r.name.toLowerCase().includes(q));
     switch (this.filter()) {
       case 'critical': return list.filter(r => r.branches.some(b => b.vulnerabilities?.critical > 0));
@@ -253,6 +290,17 @@ export class DashboardComponent implements OnInit {
       default: return list;
     }
   });
+
+  groups = computed(() => groupBySource(this.filteredRepos(), r => r.sourceLabel));
+  collapsed = signal<Set<string>>(new Set());
+  toggleGroup(source: string) {
+    const s = new Set(this.collapsed());
+    s.has(source) ? s.delete(source) : s.add(source);
+    this.collapsed.set(s);
+  }
+  groupCritical(list: RepoScanResult[]) { return list.reduce((n, r) => n + r.branches.reduce((a, b) => a + (b.vulnerabilities?.critical ?? 0), 0), 0); }
+  groupHigh(list: RepoScanResult[]) { return list.reduce((n, r) => n + r.branches.reduce((a, b) => a + (b.vulnerabilities?.high ?? 0), 0), 0); }
+  exportUrl() { return this.repoService.exportUrl(this.settings.selectedIds); }
 
   outdatedCount = computed(() => this.repos().reduce((n, r) => n + r.branches.filter(b => b.frameworks.some(f => !f.isUpToDate)).length, 0));
   criticalCount = computed(() => this.repos().reduce((n, r) => n + r.branches.reduce((a, b) => a + (b.vulnerabilities?.critical ?? 0), 0), 0));

@@ -130,6 +130,23 @@ Un scan complet de tous les dépôts tourne toutes les `SCAN_SCHEDULE_HOURS` h (
 
 Si de nouvelles vulnérabilités de sévérité ≥ `ALERT_MIN_SEVERITY` (défaut `high`) apparaissent sur les branches `ALERT_BRANCHES` (défaut `master,main`) par rapport au scan précédent, **un seul e-mail groupé** part vers `ALERT_EMAILS` (dépôt, paquet, version installée, CVE, version corrective, lien). Le premier scan sert de référence et un dépôt nouvellement apparu non plus ne déclenche pas d'alerte : pas de rafale au démarrage.
 
+## Export Excel
+
+Bouton **⬇ Excel** du tableau de bord (dépôts sélectionnés, `GET /api/repositories/export?repoIds=…`) et de la page Historique (dernier scan complet, toutes sources, `GET /api/history/last/export`). Un onglet par type d'information, une ligne par élément, sans formule, filtres et en-têtes figés ; chaque onglet commence par Source / Projet / Dépôt / Branche pour croiser les feuilles :
+
+| Onglet | Contenu |
+|---|---|
+| Synthèse | une ligne par dépôt et par branche : dernier commit, nombre de paquets, vulnérabilités par sévérité, frameworks obsolètes, erreurs |
+| Vulnérabilités | une ligne par avis : écosystème, paquet, version, directe / transitive, sévérité, GHSA, CVE, titre, version corrective, lien |
+| Frameworks | Angular / .NET / Node : version actuelle, dernière version, statut |
+| Paquets | inventaire complet des dépendances (transitives comprises avec `package-lock.json`), vulnérable oui / non |
+| Fichiers analysés | `package.json`, `package-lock.json`, `.csproj`, `Directory.Packages.props` lus |
+| Erreurs | limites du scan (fichier illisible, version introuvable, source en erreur…) |
+
+## Consultation d'un dépôt
+
+Clic sur le nom d'un dépôt (tableau de bord, historique) : page **Dépôt** en lecture seule, avec choix de la branche, arborescence, aperçu des fichiers texte (1 Mo max, numéros de ligne), téléchargement, README du dossier affiché, 50 derniers commits et onglet Analyse (résultat du scan). L'état est dans l'URL : un lien vers un fichier se partage. Les accès passent par le PAT de la source (scope *Code (Read)* suffisant) : tout utilisateur connecté à RePulse voit ce que ce PAT voit.
+
 ## Détection des vulnérabilités
 
 Par défaut (`VULN_PROVIDER=osv`), via [OSV.dev](https://osv.dev) (agrège GitHub Advisory, npm, PyPA…), sans clé ni quota :
@@ -162,6 +179,7 @@ Ces trois points d'accès ne demandent pas de session ; tout le reste de l'API (
 - **Connexion** par e-mail + code, page Admin (utilisateurs, e-mail de test, scan complet).
 - **Scan planifié, historique, alertes e-mail** et **/metrics** Prometheus.
 - **OSV.dev** : npm (lockfile, transitives), NuGet (`Directory.Packages.props`), PyPI, Maven.
+- **1.2.0** : export Excel exhaustif, regroupement par source (tableau de bord, sélection, historique), consultation des dépôts, branche `main` affichée sur les cartes, recherche du tableau de bord réactive.
 - **Robustesse** : un `HttpClient` réutilisé par source (au lieu d'un par requête), caches thread-safe, paramètres d'URL échappés, erreurs d'authentification Azure DevOps remontées, endpoint `/health/sources`.
 
 ## Sécurité

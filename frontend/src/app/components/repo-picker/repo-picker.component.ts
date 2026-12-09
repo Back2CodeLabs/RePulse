@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { RepositoryService, AvailableRepo } from '../../services/repository.service';
 import { SettingsService } from '../../services/settings.service';
+import { groupBySource } from '../../models/repository.model';
 
 @Component({
   selector: 'app-repo-picker',
@@ -40,14 +41,22 @@ import { SettingsService } from '../../services/settings.service';
           </div>
 
           <div class="repo-list">
-            @for (repo of filtered(); track repo.id) {
-              <label class="repo-row" [class.checked]="selected().has(repo.id)">
-                <input type="checkbox"
-                  [checked]="selected().has(repo.id)"
-                  (change)="toggle(repo.id)" />
-                <span class="repo-name">{{ repo.name }}</span>
-                <span class="repo-project">{{ repo.project }}</span>
-              </label>
+            @for (g of groups(); track g.source) {
+              <div class="group-head">
+                <span class="group-name">{{ g.source }}</span>
+                <span class="group-count">{{ countSelected(g.items) }} / {{ g.items.length }}</span>
+                <button class="btn-link" (click)="setGroup(g.items, true)">tout</button>
+                <button class="btn-link" (click)="setGroup(g.items, false)">aucun</button>
+              </div>
+              @for (repo of g.items; track repo.id) {
+                <label class="repo-row" [class.checked]="selected().has(repo.id)">
+                  <input type="checkbox"
+                    [checked]="selected().has(repo.id)"
+                    (change)="toggle(repo.id)" />
+                  <span class="repo-name">{{ repo.name }}</span>
+                  <span class="repo-project">{{ repo.project }}</span>
+                </label>
+              }
             }
           </div>
 
@@ -130,6 +139,13 @@ import { SettingsService } from '../../services/settings.service';
       flex: 1; overflow-y: auto;
       padding: 0 32px 8px;
     }
+    .group-head {
+      position: sticky; top: 0; background: white; z-index: 1;
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 12px 6px; border-bottom: 1px solid #e2e8f0; margin-bottom: 4px;
+    }
+    .group-name { font-weight: 800; color: #4f46e5; font-size: 14px; flex: 1; }
+    .group-count { font-size: 12px; color: #64748b; }
     .repo-row {
       display: flex; align-items: center; gap: 10px;
       padding: 10px 12px; border-radius: 8px; cursor: pointer;
@@ -175,6 +191,14 @@ export class RepoPickerComponent implements OnInit {
       const q = this.search.toLowerCase().trim();
       return q ? this.repos().filter(r => r.name.toLowerCase().includes(q)) : this.repos();
     };
+  }
+
+  groups() { return groupBySource(this.filtered(), r => r.sourceLabel); }
+  countSelected(list: AvailableRepo[]) { return list.filter(r => this.selected().has(r.id)).length; }
+  setGroup(list: AvailableRepo[], on: boolean) {
+    const s = new Set(this.selected());
+    list.forEach(r => on ? s.add(r.id) : s.delete(r.id));
+    this.selected.set(s);
   }
 
   ngOnInit() { this.load(); }

@@ -3,7 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { Observable, BehaviorSubject, tap } from 'rxjs';
 import { ScanResponse } from '../models/repository.model';
 
-export interface AvailableRepo { id: string; name: string; project: string; }
+export interface AvailableRepo { id: string; name: string; project: string; sourceLabel: string; }
 
 @Injectable({ providedIn: 'root' })
 export class RepositoryService {
@@ -24,6 +24,11 @@ export class RepositoryService {
     return this.http.get<ScanResponse>(`${this.apiUrl}${params}`).pipe(
       tap({ complete: () => this.loadingSubject.next(false), error: () => this.loadingSubject.next(false) })
     );
+  }
+
+  /** URL de l'export Excel exhaustif des dépôts sélectionnés (téléchargement direct, cookie de session). */
+  exportUrl(repoIds?: string[]): string {
+    return `${this.apiUrl}/export` + (repoIds?.length ? `?repoIds=${repoIds.join(',')}` : '');
   }
 
   refresh(repoIds?: string[]): Observable<ScanResponse> {

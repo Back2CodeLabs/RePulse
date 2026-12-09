@@ -70,3 +70,21 @@ export interface ScanResponse {
 }
 
 export type BranchName = 'develop' | 'staging' | 'master';
+
+export interface SourceGroup<T> { source: string; items: T[]; }
+
+/** Regroupe une liste par source (ordre alphabétique des sources, ordre d'origine conservé dans chaque groupe). */
+export function groupBySource<T>(list: T[], key: (t: T) => string): SourceGroup<T>[] {
+  const map = new Map<string, T[]>();
+  for (const item of list) {
+    const k = key(item) || '(sans source)';
+    if (!map.has(k)) map.set(k, []);
+    map.get(k)!.push(item);
+  }
+  return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([source, items]) => ({ source, items }));
+}
+
+/** Lien interne vers la consultation d'un dépôt. */
+export function repoLink(r: { sourceLabel: string; project: string; id: string }): string[] {
+  return ['/repo', r.sourceLabel, r.project, r.id];
+}
