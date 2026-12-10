@@ -66,6 +66,36 @@ interface AdminConfig {
         </section>
 
         <section class="card">
+          <h2>Paquets corrigés en interne</h2>
+          <p class="muted">Dépôt(s) contenant vos versions corrigées des paquets NuGet (ex. un dépôt organisé en <code>/Paquet/version/</code>), servies par votre flux privé sous le même nom et la même version.
+            Dans les autres dépôts, une faille sur un paquet / une version de cet inventaire passe en « corrigé en interne » (hors compteurs) si l'avis est antérieur au correctif, sinon « à vérifier ».</p>
+          @if (fixError()) { <div class="msg err">{{ fixError() }}</div> }
+          <div class="actions">
+            <select [(ngModel)]="fixPick">
+              <option value="">— ajouter un dépôt —</option>
+              @for (r of repos(); track r.id) { <option [value]="r.source + '\u0001' + r.id">{{ r.source }} · {{ r.project }} / {{ r.name }}</option> }
+            </select>
+            <button (click)="addFixRepo()" [disabled]="!fixPick">Ajouter</button>
+            <button (click)="loadFixes(true)">Relire l'inventaire</button>
+          </div>
+          @for (f of fixRepos(); track f.repoId) {
+            <div class="fix-repo">📦 <b>{{ repoLabel(f.repoId) }}</b> <span class="muted small">{{ f.source }}</span>
+              <button class="danger" (click)="removeFixRepo(f.repoId)">Retirer</button></div>
+          }
+          @if (fixPackages().length) {
+            <table class="fix-table">
+              <thead><tr><th>Paquet</th><th>Version</th><th>Correctif du</th><th>Emplacement</th><th>Déduit de</th></tr></thead>
+              <tbody>
+                @for (p of fixPackages(); track p.name + p.version) {
+                  <tr><td class="strong">{{ p.name }}</td><td><code>{{ p.version }}</code></td>
+                    <td>{{ p.patchedAt ? (p.patchedAt | date:'dd/MM/yyyy') : '—' }}</td><td class="muted small">{{ p.repoName }}{{ p.path }}</td><td class="muted small">{{ p.origin }}</td></tr>
+                }
+              </tbody>
+            </table>
+          } @else if (fixRepos().length) { <p class="muted">Aucun paquet trouvé dans l'arborescence (attendu : /Paquet/version/… ou fichiers .nupkg).</p> }
+        </section>
+
+        <section class="card">
           <h2>Dépôts actifs</h2>
           <p class="muted">Les dépôts décochés sont retirés de tous les écrans (tableau de bord, dépôts, historique, sélection) et ne sont plus scannés.
             Dernier commit d'après le dernier scan complet.</p>
@@ -170,6 +200,9 @@ interface AdminConfig {
     .lc { margin-left: auto; font-size: 11px; color: #64748b; white-space: nowrap; }
     .lc.stale { color: #b45309; }
     .small { font-size: 11px; }
+    .fix-repo { display: flex; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; }
+    .fix-table { margin-top: 8px; font-size: 12px; }
+    select { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 8px; max-width: 520px; }
     .newkey code { background: white; padding: 2px 6px; border-radius: 4px; font-size: 12px; user-select: all; }
     .newkey pre { white-space: pre-wrap; word-break: break-all; font-size: 11px; background: white; padding: 6px 8px; border-radius: 6px; margin: 6px 0 0; }
     .header { background: #0f172a; height: 56px; padding: 0 24px; display: flex; align-items: center; gap: 14px; }
@@ -220,6 +253,7 @@ export class AdminComponent implements OnInit {
     this.loadUsers();
     this.loadRepos();
     this.loadKeys();
+    this.loadFixes();
     this.http.get<AdminConfig>('/api/admin/config').subscribe({
       next: c => this.config.set(c),
       error: e => this.configError.set(apiError(e))
@@ -292,6 +326,31 @@ export class AdminComponent implements OnInit {
     }
     this.keyCopied.set(true);
   }
+
+  // ----- Paquets corrigés en interne
+  fixRepos = signal<{ source: string; repoId: string }[]>([]);
+  fixPackages = signal<{ name: string; version: string; repoName: string; path: string; patchedAt: string | null; origin: string }[]>([]);
+  fixError = signal('');
+  fixPick = '';
+  loadFixes(refresh = false) {
+    this.http.get<any>('/api/admin/internal-fixes' + (refresh ? '?refresh=true' : '')).subscribe({
+      next: r => { this.fixRepos.set(r.repos); this.fixPackages.set(r.packages); this.fixError.set(''); },
+      error: e => this.fixError.set(apiError(e)),
+    });
+  }
+  private saveFixes(repos: { source: string; repoId: string }[]) {
+    this.http.put<any>('/api/admin/internal-fixes', { repos }).subscribe({
+      next: r => { this.fixRepos.set(r.repos); this.fixPackages.set(r.packages); this.fixError.set(''); },
+      error: e => this.fixError.set(apiError(e)),
+    });
+  }
+  addFixRepo() {
+    const [source, repoId] = this.fixPick.split('\u0001');
+    this.fixPick = '';
+    if (!this.fixRepos().some(f => f.repoId === repoId)) this.saveFixes([...this.fixRepos(), { source, repoId }]);
+  }
+  removeFixRepo(id: string) { this.saveFixes(this.fixRepos().filter(f => f.repoId !== id)); }
+  repoLabel(id: string) { const r = this.repos().find(x => x.id === id); return r ? `${r.project} / ${r.name}` : id; }
 
   // ----- Dépôts actifs
   repos = signal<AdminRepo[]>([]);

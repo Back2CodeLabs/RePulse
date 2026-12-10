@@ -18,6 +18,7 @@ public class AdminController(
     IEnumerable<AzureDevOpsService> sources,
     RepoSettingsService repoSettings,
     ApiKeyStore apiKeys,
+    InternalFixService internalFixes,
     ScanOrchestrator orchestrator,
     VulnerabilityService vulns,
     IOptions<AuthOptions> auth,
@@ -26,6 +27,20 @@ public class AdminController(
     public record UserBody(string? Email, string? Role);
     public record TestMailBody(string? To);
     public record ReposBody(List<string>? Inactive);
+    public record FixReposBody(List<InternalFixService.FixRepo>? Repos);
+
+    /// <summary>Dépôts de paquets corrigés en interne et inventaire déduit (paquet, version, date du correctif).</summary>
+    [HttpGet("internal-fixes")]
+    public async Task<IActionResult> InternalFixes([FromQuery] bool refresh = false) =>
+        Ok(new { repos = internalFixes.Repos, packages = (await internalFixes.InventoryAsync(refresh)).Values.OrderBy(f => f.Name).ThenBy(f => f.Version) });
+
+    [HttpPut("internal-fixes")]
+    public async Task<IActionResult> SaveInternalFixes([FromBody] FixReposBody body)
+    {
+        internalFixes.SetRepos(body.Repos ?? []);
+        orchestrator.ClearCache();
+        return Ok(new { repos = internalFixes.Repos, packages = (await internalFixes.InventoryAsync(true)).Values.OrderBy(f => f.Name).ThenBy(f => f.Version) });
+    }
     public record ApiKeyBody(string? Name);
 
     /// <summary>Clés d'API des agents (sans la clé elle-même).</summary>

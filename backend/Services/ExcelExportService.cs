@@ -22,29 +22,35 @@ public static class ExcelExportService
         Sheet(wb, "Synthèse",
             [.. Key, "Branche présente", "Dernier commit", "Date du commit", "Auteur", "Message", "Fichiers",
              "Paquets analysés", "Vulnérabilités", "Critiques", "Élevées", "Modérées", "Faibles", "Info",
-             "Frameworks obsolètes", "Erreurs", "URL du dépôt"],
+             "Corrigées en interne", "Frameworks hors support", "Erreurs", "URL du dépôt"],
             rows.Select(x => Row(x.r, x.b,
                 x.b.Exists ? "oui" : "non", Short(x.b.LastCommitId), x.b.LastCommitDate?.ToLocalTime(), x.b.LastCommitAuthor,
                 OneLine(x.b.LastCommitMessage), x.b.Diagnostics.TotalFilesFound, x.b.Diagnostics.Packages.Count,
                 x.b.Vulnerabilities.Total, x.b.Vulnerabilities.Critical, x.b.Vulnerabilities.High, x.b.Vulnerabilities.Moderate,
                 x.b.Vulnerabilities.Low, x.b.Vulnerabilities.Info,
-                x.b.Frameworks.Count(f => f.Status is "outdated" or "major-outdated"),
+                x.b.Vulnerabilities.InternallyFixed.Count,
+                x.b.Frameworks.Count(f => f.SupportStatus == "eol"),
                 x.b.Diagnostics.Errors.Count, Link(x.r.WebUrl))));
 
-        // --- Vulnérabilités : une ligne par avis et par branche
+        // --- Vulnérabilités : une ligne par avis et par branche (corrigées en interne en fin de liste, hors compteurs)
         Sheet(wb, "Vulnérabilités",
-            [.. Key, "Écosystème", "Paquet", "Version installée", "Dépendance", "Sévérité", "Score CVSS", "Vecteur CVSS", "Avis", "CVE", "Titre", "Corrigé en", "Fichiers", "Lien"],
+            [.. Key, "Statut", "Écosystème", "Paquet", "Version installée", "Dépendance", "Sévérité", "Score CVSS", "Vecteur CVSS", "Avis", "CVE", "Titre",
+             "Publié le", "Corrigé en", "Fichiers", "Correctif interne", "Lien"],
             from x in rows
             from v in x.b.Vulnerabilities.Packages.OrderBy(v => VulnerabilityService.SeverityRank(v.Severity)).ThenByDescending(v => v.Score ?? -1).ThenBy(v => v.Name)
-            select Row(x.r, x.b, v.Ecosystem, v.Name, v.InstalledVersion, v.Direct ? "directe" : "transitive",
-                       SeverityFr(v.Severity), v.Score, v.CvssVector, v.Id, string.Join(", ", v.Aliases), v.Title, v.FixedIn, string.Join(", ", v.Files), Link(v.Url)));
+                      .Concat(x.b.Vulnerabilities.InternallyFixed)
+            select Row(x.r, x.b, v.InternalFix switch { "fixed" => "corrigé en interne", "check" => "à vérifier (correctif interne antérieur)", _ => "vulnérable" },
+                       v.Ecosystem, v.Name, v.InstalledVersion, v.Direct ? "directe" : "transitive",
+                       SeverityFr(v.Severity), v.Score, v.CvssVector, v.Id, string.Join(", ", v.Aliases), v.Title, v.Published?.ToLocalTime().Date,
+                       v.FixedIn, string.Join(", ", v.Files), v.InternalFixNote, Link(v.Url)));
 
         // --- Frameworks
         Sheet(wb, "Frameworks",
-            [.. Key, "Framework", "Type", "Version actuelle", "Dernière version", "Statut"],
+            [.. Key, "Framework", "Type", "Version actuelle", "Cycle", "Fin de support", "Support", "Dernière version", "Fin de support (dernière)", "À jour"],
             from x in rows
             from f in x.b.Frameworks
-            select Row(x.r, x.b, f.Name, f.Type, f.CurrentVersion, f.LatestVersion, StatusFr(f.Status)));
+            select Row(x.r, x.b, f.Name, f.Type, f.CurrentVersion, f.CurrentCycle, EolText(f.CurrentEol, f.CurrentEolKnown), SupportFr(f.SupportStatus),
+                       f.LatestCycle ?? f.LatestVersion, EolText(f.LatestEol, f.LatestEolKnown), f.IsUpToDate ? "oui" : "non"));
 
         // --- Paquets : inventaire complet (transitifs compris quand package-lock.json existe)
         Sheet(wb, "Paquets",
@@ -162,6 +168,12 @@ public static class ExcelExportService
     private static string SeverityFr(string s) => s switch
     {
         "critical" => "critique", "high" => "élevée", "moderate" => "modérée", "low" => "faible", "info" => "info", _ => s,
+    };
+
+    private static object EolText(DateOnly? d, bool known) => d is { } x ? x.ToDateTime(TimeOnly.MinValue) : known ? "terminé" : "non annoncée";
+    private static string SupportFr(string s) => s switch
+    {
+        "eol" => "hors support", "ending-soon" => "fin < 6 mois", "supported" => "supporté", _ => "inconnu",
     };
 
     private static string StatusFr(string s) => s switch

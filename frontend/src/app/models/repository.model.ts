@@ -49,6 +49,8 @@ export interface VulnerabilityReport {
   low: number;
   info: number;
   packages: VulnerablePackage[];
+  /** Failles neutralisées par un correctif interne : hors compteurs. */
+  internallyFixed?: VulnerablePackage[];
 }
 
 export interface VulnerablePackage {
@@ -65,6 +67,10 @@ export interface VulnerablePackage {
   ecosystem?: 'npm' | 'NuGet' | 'PyPI' | 'Maven' | string;
   direct?: boolean;
   aliases?: string[];
+  published?: string | null;
+  /** fixed : corrigé en interne · check : avis publié après le correctif interne */
+  internalFix?: 'fixed' | 'check' | null;
+  internalFixNote?: string | null;
 }
 
 export interface ScanResponse {

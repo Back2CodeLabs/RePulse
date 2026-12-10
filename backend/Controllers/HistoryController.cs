@@ -5,7 +5,7 @@ namespace Repulse.Api.Controllers;
 
 [ApiController]
 [Route("api/history")]
-public class HistoryController(FullScanService fullScan, RepoSettingsService repoSettings) : ControllerBase
+public class HistoryController(FullScanService fullScan, RepoSettingsService repoSettings, EolService eol) : ControllerBase
 {
     private const string Xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -56,18 +56,20 @@ public class HistoryController(FullScanService fullScan, RepoSettingsService rep
 
     /// <summary>Export Excel exhaustif du dernier scan complet (tous les dépôts de toutes les sources).</summary>
     [HttpGet("last/export")]
-    public IActionResult Export()
+    public async Task<IActionResult> Export()
     {
         if (fullScan.ActiveSnapshot is not { } snap) return NotFound(new { error = "Aucun scan complet pour l'instant." });
+        await eol.EnrichAsync(snap.Repos.SelectMany(r => r.Branches).SelectMany(b => b.Frameworks));
         var bytes = ExcelExportService.Build(snap.Repos, snap.ScannedAt, "Dernier scan complet (toutes les sources)");
         return File(bytes, Xlsx, $"repulse-scan-complet-{snap.ScannedAt.ToLocalTime():yyyyMMdd-HHmm}.xlsx");
     }
 
     /// <summary>Export Excel d'un scan archivé.</summary>
     [HttpGet("scans/{stamp}/export")]
-    public IActionResult ExportArchived(string stamp)
+    public async Task<IActionResult> ExportArchived(string stamp)
     {
         if (fullScan.LoadArchived(stamp) is not { } snap) return NotFound(new { error = "Scan introuvable (purgé ou antérieur à l'archivage)." });
+        await eol.EnrichAsync(snap.Repos.SelectMany(r => r.Branches).SelectMany(b => b.Frameworks));
         var bytes = ExcelExportService.Build(snap.Repos, snap.ScannedAt, "Scan complet archivé (toutes les sources)");
         return File(bytes, Xlsx, $"repulse-scan-complet-{snap.ScannedAt.ToLocalTime():yyyyMMdd-HHmm}.xlsx");
     }

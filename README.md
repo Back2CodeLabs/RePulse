@@ -147,6 +147,16 @@ Navigation : barre commune (Tableau de bord · Dépôts · Historique · Admin),
 
 Page d'un dépôt → **🛠 Créer une US** (ou « US pour ces failles » depuis un fichier) : choix des failles, aperçu détaillé (tableau par paquet avec version cible recommandée, avis avec score CVSS et liens, fichiers concernés, marche à suivre npm / NuGet / transitive / PyPI / Maven, critères d'acceptation), **Vérifier** (validation Azure DevOps sans création) puis **Créer l'US dans DevOps**. Type choisi selon le process du projet (User Story, Product Backlog Item, Issue…), priorité selon la pire faille, tags `RePulse; Sécurité`, lien vers le dépôt. Chaque champ a un bouton **Copier** (HTML collable dans Azure DevOps) si la création n'est pas possible. Les US créées sont mémorisées (`data/workitems.json`) et signalées dans la sélection. Le PAT de la source doit avoir le scope **Work Items (Read & write)**.
 
+## Paquets corrigés en interne
+
+Admin → **Paquets corrigés en interne** : choisir le ou les dépôts qui contiennent vos versions corrigées de paquets NuGet, servies par votre flux privé sous le même nom et la même version (ex. un dépôt organisé en `/Paquet/version/…`). L'inventaire est déduit de l'arborescence (`/Paquet/version/`, fichiers `id.version.nupkg`, sous-paquets `Paquet.Xxx.csproj`), avec pour date de correctif le dernier commit du dossier.
+
+Dans les autres dépôts, une faille NuGet sur un paquet / une version de l'inventaire :
+- avis publié **avant** le correctif → **corrigé en interne** : hors compteurs, listée à part (écrans, Excel, API, MCP) ;
+- avis publié **après** → reste comptée, marquée **à vérifier** (le correctif interne ne la couvre peut-être pas).
+
+Une remarque signale les dépôts sans `nuget.config` déclarant un flux autre que nuget.org (le flux peut être déclaré au niveau machine).
+
 ## API, agents et MCP
 
 - **Swagger** : `/api/swagger` (document OpenAPI : `/api/openapi/v1.json`), réservé aux sessions.
@@ -215,6 +225,7 @@ Ces trois points d'accès ne demandent pas de session ; tout le reste de l'API (
 - **Connexion** par e-mail + code, page Admin (utilisateurs, e-mail de test, scan complet).
 - **Scan planifié, historique, alertes e-mail** et **/metrics** Prometheus.
 - **OSV.dev** : npm (lockfile, transitives), NuGet (`Directory.Packages.props`), PyPI, Maven.
+- **1.5.1** : paquets corrigés en interne : « corrigé en interne » / « à vérifier » ; export Excel : colonnes Statut, Publié le, Correctif interne, onglet Frameworks avec fins de support (dates à jour à l'export).
 - **1.5.0** : sources multi-projets et affichage par projet, US de remédiation Azure DevOps (aperçu, création, copie), Swagger, clés d'API agents, `POST /api/agent/scan`, serveur MCP.
 - **1.4.3** : score CVSS (et vecteur) sur chaque faille : tableau de bord, détail de branche, fichiers avec failles, export Excel.
 - **1.4.2** : liste des dépôts d'une faille dépliée vers le bas avec « Replier », dépôts actifs / inactifs (Admin), numéro de version affiché et propagé aux images.

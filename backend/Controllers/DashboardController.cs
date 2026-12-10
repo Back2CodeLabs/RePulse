@@ -48,6 +48,9 @@ public class DashboardController(FullScanService fullScan, EolService eol) : Con
             reposCritical = repos.Count(r => r.Vulns.Any(v => v.Severity == "critical")),
             transitive = repos.Sum(r => r.Vulns.Count(v => !v.Direct)),
             fixable = repos.Sum(r => r.Vulns.Count(v => v.FixedIn != "")),
+            internallyFixed = repos.Sum(r => r.Repo.Branches.Where(b => b.Exists).SelectMany(b => b.Vulnerabilities.InternallyFixed)
+                .DistinctBy(v => $"{v.Ecosystem}|{v.Name}|{v.InstalledVersion}|{v.Id}").Count()),
+            toCheck = repos.Sum(r => r.Vulns.Count(v => v.InternalFix == "check")),
             topRepos = repos.Where(r => r.Vulns.Count > 0)
                 .OrderByDescending(r => Sev(r.Vulns, "critical")).ThenByDescending(r => Sev(r.Vulns, "high")).ThenByDescending(r => r.Vulns.Count)
                 .Take(10)

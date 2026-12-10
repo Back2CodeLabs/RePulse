@@ -7,7 +7,7 @@ import { VulnerabilityReport, VulnerablePackage, cvssText, cvssClass } from '../
   standalone: true,
   imports: [CommonModule],
   template: `
-    @if (report.total === 0) {
+    @if (report.total === 0 && !fixedCount()) {
       <span class="badge safe" title="Aucune vulnérabilité">✓ Sécurisé</span>
     } @else {
       <div class="vuln-wrap">
@@ -16,6 +16,8 @@ import { VulnerabilityReport, VulnerablePackage, cvssText, cvssClass } from '../
           @if (report.high > 0)     { <span class="badge high">H {{ report.high }}</span> }
           @if (report.moderate > 0) { <span class="badge moderate">M {{ report.moderate }}</span> }
           @if (report.low > 0)      { <span class="badge low">L {{ report.low }}</span> }
+          @if (report.total === 0)  { <span class="badge safe">✓ Sécurisé</span> }
+          @if (fixedCount())        { <span class="badge internal" title="Failles neutralisées par un paquet corrigé en interne (hors compteurs)">🛡 {{ fixedCount() }} corrigée(s) en interne</span> }
           <span class="expand-icon">{{ open ? '▲' : '▼' }}</span>
         </span>
 
@@ -41,6 +43,7 @@ import { VulnerabilityReport, VulnerablePackage, cvssText, cvssClass } from '../
                       {{ pkg.name }}
                       @if (pkg.ecosystem) { <span class="tag eco">{{ pkg.ecosystem }}</span> }
                       @if (pkg.direct === false) { <span class="tag trans" title="Dépendance indirecte">transitive</span> }
+                      @if (pkg.internalFix === 'check') { <span class="tag check" [title]="'Correctif interne antérieur à cet avis — ' + (pkg.internalFixNote || '')">à vérifier</span> }
                     </td>
                     <td class="mono">{{ pkg.installedVersion }}</td>
                     <td class="mono fix">{{ pkg.fixedIn || '—' }}</td>
@@ -53,6 +56,22 @@ import { VulnerabilityReport, VulnerablePackage, cvssText, cvssClass } from '../
                       }
                     </td>
                   </tr>
+                }
+                @if (fixedCount()) {
+                  <tr class="sep"><td colspan="6">🛡 Corrigées en interne — même paquet, même version, servi par le flux privé (hors compteurs)</td></tr>
+                  @for (pkg of report.internallyFixed; track $index) {
+                    <tr class="fixed-row">
+                      <td><span class="badge" [class]="pkg.severity">{{ severityLabel(pkg.severity) }}</span></td>
+                      <td><span class="cvss" [class]="cvssClass(pkg.score)">{{ cvssText(pkg.score) }}</span></td>
+                      <td class="pkg-name">{{ pkg.name }} <span class="tag internal-tag">interne</span></td>
+                      <td class="mono">{{ pkg.installedVersion }}</td>
+                      <td class="note" colspan="2">
+                        @if (cve(pkg); as id) { <span class="tag cve">{{ id }}</span> }
+                        <a [href]="pkg.url" target="_blank" rel="noopener">{{ pkg.title }}</a>
+                        <div class="muted-note">{{ pkg.internalFixNote }}</div>
+                      </td>
+                    </tr>
+                  }
                 }
               </tbody>
             </table>
@@ -81,6 +100,12 @@ import { VulnerabilityReport, VulnerablePackage, cvssText, cvssClass } from '../
     .moderate { background: #ffedd5; color: #c2410c; }
     .low      { background: #fef9c3; color: #a16207; }
     .info     { background: #e0f2fe; color: #0369a1; }
+    .internal { background: #e0e7ff; color: #3730a3; }
+    .check { background: #fef3c7; color: #92400e; }
+    .internal-tag { background: #e0e7ff; color: #3730a3; }
+    .sep td { background: #eef2ff; color: #3730a3; font-weight: 700; font-size: 10px; }
+    .fixed-row td { opacity: .75; }
+    .muted-note { color: #64748b; font-size: 10px; margin-top: 2px; }
 
     .detail-panel {
       background: #fff;
@@ -99,7 +124,7 @@ import { VulnerabilityReport, VulnerablePackage, cvssText, cvssClass } from '../
     tr:hover td { background: #f8fafc; }
 
     .pkg-name { font-weight: 600; }
-    .tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 6px; font-size: 9px; font-weight: 600; }
+    .tag { display: inline-block; white-space: nowrap; margin-left: 4px; padding: 0 5px; border-radius: 6px; font-size: 9px; font-weight: 600; }
     .eco { background: #e0e7ff; color: #4338ca; }
     .trans { background: #f1f5f9; color: #64748b; }
     .cve { background: #f1f5f9; color: #334155; margin: 0 4px 0 0; font-family: monospace; }
@@ -117,6 +142,7 @@ export class VulnBadgeComponent {
   open = false;
 
   toggle() { this.open = !this.open; }
+  fixedCount() { return this.report.internallyFixed?.length ?? 0; }
 
   cve(pkg: VulnerablePackage): string | null {
     return pkg.aliases?.find(a => a.startsWith('CVE-')) ?? pkg.aliases?.[0] ?? null;

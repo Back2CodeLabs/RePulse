@@ -18,7 +18,7 @@ interface Dashboard {
   scannedAt: string; repoCount: number; sources: string[];
   security: {
     critical: number; high: number; moderate: number; low: number; reposAffected: number; reposCritical: number;
-    transitive: number; fixable: number;
+    transitive: number; fixable: number; internallyFixed?: number; toCheck?: number;
     topRepos: (RepoRef & { critical: number; high: number; moderate: number; low: number })[];
     topAdvisories: { id: string; title: string; severity: string; score: number | null; vector: string; package: string; ecosystem: string; cve: string[]; fixedIn: string; url: string; repos: RepoRef[] }[];
   };
@@ -65,6 +65,8 @@ interface Dashboard {
             <p class="facts">
               <b>{{ x.security.reposAffected }}</b> dépôt(s) touché(s) sur {{ x.repoCount }}, dont <b>{{ x.security.reposCritical }}</b> avec une faille critique ·
               {{ x.security.transitive }} via des dépendances transitives · {{ x.security.fixable }} corrigeables par une mise à jour
+              @if (x.security.internallyFixed) { · <b class="internal">🛡 {{ x.security.internallyFixed }} corrigée(s) en interne</b> (hors compteurs) }
+              @if (x.security.toCheck) { · <b class="tocheck">{{ x.security.toCheck }} à vérifier</b> (publiées après un correctif interne) }
             </p>
             <app-trend-chart [points]="history()" [series]="vulnSeries" [height]="110" />
 
@@ -172,6 +174,7 @@ interface Dashboard {
     </main>
   `,
   styles: [`
+    .internal { color: #3730a3; } .tocheck { color: #92400e; }
     .cvss { display: inline-block; min-width: 30px; text-align: center; font-weight: 800; font-size: 11px; padding: 1px 5px; border-radius: 6px; font-family: ui-monospace, Consolas, monospace; }
     .cvss-crit { background: #fce7f3; color: #9d174d; } .cvss-high { background: #fee2e2; color: #b91c1c; }
     .cvss-mod { background: #ffedd5; color: #c2410c; } .cvss-low { background: #fef9c3; color: #854d0e; } .cvss-none { background: #f1f5f9; color: #94a3b8; }

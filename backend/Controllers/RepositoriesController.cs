@@ -73,6 +73,7 @@ public class RepositoriesController(ScanOrchestrator orchestrator, IEnumerable<A
     {
         var filter  = repoIds?.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
         var results = await orchestrator.GetScanResultsAsync(false, source, project, filter);
+        await HttpContext.RequestServices.GetRequiredService<EolService>().EnrichAsync(results.SelectMany(r => r.Branches).SelectMany(b => b.Frameworks));
         var bytes = ExcelExportService.Build(results, orchestrator.LastScanAt, "Dépôts sélectionnés sur le tableau de bord");
         return File(bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             $"repulse-scan-{DateTime.Now:yyyyMMdd-HHmm}.xlsx");

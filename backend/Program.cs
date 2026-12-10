@@ -122,6 +122,7 @@ builder.Services.AddSingleton<RepoSettingsService>();
 builder.Services.AddSingleton<CvssScoreCache>();
 builder.Services.AddSingleton<RemediationService>();
 builder.Services.AddSingleton<AgentService>();
+builder.Services.AddSingleton<InternalFixService>();
 builder.Services.AddSingleton<EolService>();
 builder.Services.AddSingleton<FrameworkCheckService>();
 builder.Services.AddSingleton<VulnerabilityService>();

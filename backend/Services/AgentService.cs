@@ -96,7 +96,12 @@ public partial class AgentService(
                 {
                     v.Id, cve = v.Aliases, v.Severity, cvss = v.Score, v.CvssVector, package = v.Name, v.Ecosystem,
                     installed = v.InstalledVersion, direct = v.Direct, fixedIn = v.FixedIn, v.Title, v.Url, files = v.Files,
+                    v.Published, internalFix = v.InternalFix, internalFixNote = v.InternalFixNote,
                 }),
+            internallyFixed = b.Vulnerabilities.InternallyFixed.Select(v => new
+            {
+                v.Id, cve = v.Aliases, v.Severity, cvss = v.Score, package = v.Name, installed = v.InstalledVersion, v.Published, note = v.InternalFixNote,
+            }),
             frameworks = b.Frameworks.Select(f => new
             {
                 f.Name, version = f.CurrentVersion, f.CurrentCycle, endOfSupport = f.CurrentEol, f.SupportStatus,

@@ -81,6 +81,8 @@ public class VulnerabilityReport
     public int Low { get; set; }
     public int Info { get; set; }
     public List<VulnerablePackage> Packages { get; set; } = [];
+    /// <summary>Failles neutralisées par un correctif interne (même paquet / même version servis par le flux privé) : hors compteurs.</summary>
+    public List<VulnerablePackage> InternallyFixed { get; set; } = [];
     /// <summary>Paquets qui n'ont pas pu être vérifiés (quota GitHub, réseau…) : le rapport est alors incomplet.</summary>
     public List<string> Errors { get; set; } = [];
 }
@@ -107,6 +109,12 @@ public class VulnerablePackage
     public double? Score { get; set; }
     /// <summary>Vecteur CVSS publié avec l'avis (CVSS:3.x/… ou CVSS:4.0/…).</summary>
     public string CvssVector { get; set; } = "";
+    /// <summary>Date de publication de l'avis (OSV), null si inconnue.</summary>
+    public DateTime? Published { get; set; }
+    /// <summary>Correctif interne (dépôt de paquets corrigés) : null | fixed | check (avis publié après le correctif).</summary>
+    public string? InternalFix { get; set; }
+    /// <summary>Où se trouve le correctif interne et remarque éventuelle (flux privé non déclaré…).</summary>
+    public string? InternalFixNote { get; set; }
 
     /// <summary>Copie propre à une branche (les avis en cache sont partagés entre dépôts).</summary>
     public VulnerablePackage Copy() => (VulnerablePackage)MemberwiseClone();

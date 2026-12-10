@@ -11,6 +11,7 @@ public class ScanOrchestrator(
     VulnerabilityService vulnService,
     IOptions<ScanOptions> scanOptions,
     RepoSettingsService repoSettings,
+    InternalFixService internalFixes,
     ILogger<ScanOrchestrator> logger)
 {
     private readonly ScanOptions _options = scanOptions.Value;
@@ -126,6 +127,7 @@ public class ScanOrchestrator(
         var propsPaths      = fileList.Where(f => f.EndsWith("/Directory.Packages.props", StringComparison.OrdinalIgnoreCase)).ToList();
         var requirementsPath = FindFile(fileList, "requirements.txt", exclude: ["node_modules", "site-packages"]);
         var pomPath         = FindFile(fileList, "pom.xml", exclude: ["node_modules"]);
+        var nugetConfigPaths = fileList.Where(f => f.EndsWith("/nuget.config", StringComparison.OrdinalIgnoreCase)).ToList();
 
         diag.PackageJsonPath   = packageJsonPath;
         diag.PackageLockPath   = packageLockPath;
@@ -145,7 +147,8 @@ public class ScanOrchestrator(
         var pomTask          = Fetch(pomPath);
         var csprojTasks      = csprojPaths.Select(p => Fetch(p)).ToList();
         var propsTasks       = propsPaths.Select(p => Fetch(p)).ToList();
-        await Task.WhenAll([packageJsonTask, lockTask, requirementsTask, pomTask, .. csprojTasks, .. propsTasks]);
+        var nugetConfigTasks = csprojPaths.Count > 0 ? nugetConfigPaths.Select(p => Fetch(p)).ToList() : [];
+        await Task.WhenAll([packageJsonTask, lockTask, requirementsTask, pomTask, .. csprojTasks, .. propsTasks, .. nugetConfigTasks]);
 
         var packageJson    = packageJsonTask.Result;
         var csprojContents = csprojTasks.Select(t => t.Result).Where(c => c != null).Cast<string>().ToList();
@@ -222,6 +225,10 @@ public class ScanOrchestrator(
             diag.Errors.AddRange(vulns.Errors);
             foreach (var v in vulns.Packages)
                 if (origins.TryGetValue($"{v.Ecosystem}|{v.Name}", out var files)) v.Files = [.. files];
+            // Paquets corrigés en interne : pas appliqué au dépôt de correctifs lui-même
+            if (vulns.Packages.Any(v => v.Ecosystem == "NuGet") && !internalFixes.IsFixRepo(repo.Id))
+                vulns = InternalFixService.Apply(vulns, await internalFixes.InventoryAsync(),
+                    InternalFixService.DeclaresPrivateFeed(nugetConfigTasks.Select(t => t.Result)));
         }
         catch (Exception ex) { diag.Errors.Add($"Vulnerability check error: {ex.Message}"); vulns = new(); }
 
