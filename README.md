@@ -225,6 +225,7 @@ Ces trois points d'accès ne demandent pas de session ; tout le reste de l'API (
 - **Connexion** par e-mail + code, page Admin (utilisateurs, e-mail de test, scan complet).
 - **Scan planifié, historique, alertes e-mail** et **/metrics** Prometheus.
 - **OSV.dev** : npm (lockfile, transitives), NuGet (`Directory.Packages.props`), PyPI, Maven.
+- **1.5.2** : inventaire des correctifs internes sans les projets de tests / benchmarks.
 - **1.5.1** : paquets corrigés en interne : « corrigé en interne » / « à vérifier » ; export Excel : colonnes Statut, Publié le, Correctif interne, onglet Frameworks avec fins de support (dates à jour à l'export).
 - **1.5.0** : sources multi-projets et affichage par projet, US de remédiation Azure DevOps (aperçu, création, copie), Swagger, clés d'API agents, `POST /api/agent/scan`, serveur MCP.
 - **1.4.3** : score CVSS (et vecteur) sur chaque faille : tableau de bord, détail de branche, fichiers avec failles, export Excel.

@@ -120,7 +120,8 @@ public partial class InternalFixService(
                 if (file.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
                 {
                     var id = file[..^7];
-                    if (id.StartsWith(pkg + ".", StringComparison.OrdinalIgnoreCase)) Add(id, ver, folder, "projet");
+                    // Projets de tests / benchmarks des sources corrigées : jamais publiés comme paquets
+                    if (id.StartsWith(pkg + ".", StringComparison.OrdinalIgnoreCase) && !TestProjectRegex().IsMatch(id)) Add(id, ver, folder, "projet");
                 }
                 break;
             }
@@ -172,6 +173,8 @@ public partial class InternalFixService(
     private static partial Regex VersionRegex();
     [GeneratedRegex(@"^(?<id>.+?)\.(?<v>\d+\.\d+(\.\d+){0,2}(-[0-9A-Za-z.\-]+)?)\.nupkg$", RegexOptions.IgnoreCase)]
     private static partial Regex NupkgRegex();
+    [GeneratedRegex(@"(\.|^)(Unit|Integration|DI)?Tests?$|Benchmarks?$|\.Samples?$", RegexOptions.IgnoreCase)]
+    private static partial Regex TestProjectRegex();
     [GeneratedRegex(@"<add\s[^>]*value\s*=\s*""([^""]+)""", RegexOptions.IgnoreCase)]
     private static partial Regex FeedRegex();
 
